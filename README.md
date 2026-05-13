@@ -63,27 +63,32 @@ We evaluate both utility and fairness:
 
 ---
 
-## 📂 Repository Structure
-
-```
-├── data/               # Datasets (processed)
-├── models/             # GNN models (LightGCN, GraphSAGE)
-├── training/           # Training pipeline
-├── evaluation/         # Metrics and evaluation scripts
-├── configs/            # Experiment configs
-├── main.py             # Entry point
-├── requirements.txt
-└── README.md
-```
-
----
-
 ## ▶️ Running Experiments
 
 Example:
 
 ```bash
-python main.py --dataset ml100k --model lightgcn --mode dual
+cd MovieLens1M
+python Exp-lgcn.py
+```
+
+```bash
+cd Yelp
+python Exp-gs.py
+```
+
+#### Note: All experiments files for the MoviLens100k are in ipynb format.
+
+---
+
+# Generate the figure
+```bash
+mkdir -p pareto_runs/ml100k pareto_runs/ml1m pareto_runs/yelp
+cp -r MovieLens100K/pareto_lgcn_pareto_out/runs_json/   pareto_runs/ml1m/
+cp -r MovieLens1M/pareto_lgcn_pareto_out/runs_json/   pareto_runs/ml1m/
+cp -r Yelp/pareto_lgcn_pareto_out/runs_json/   pareto_runs/ml1m/
+
+python make_3_panel_pareto.py --root pareto_runs --out figures/pareto_3panel
 ```
 
 ---
