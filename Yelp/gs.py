@@ -79,7 +79,7 @@ class Config:
     # Proxy
     tau_proxy = 0.1
     proxy_scale_head = 2.5
-    proxy_scale_tail = 8.5   # ← higher than SAGE's 4.0
+    proxy_scale_tail = 80.5   # ← higher than SAGE's 4.0
     proxy_scale_plat = 0.5
 
     # Backbone
