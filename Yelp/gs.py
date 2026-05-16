@@ -92,7 +92,7 @@ class Config:
     game_warmup_epochs = 60   # ← less warmup needed than SAGE
     dual_damping = 0.6
 
-    num_tail_cand = 2
+    num_tail_cand = 15
 
     use_paths = False
     path_weight_init = 0.01
