@@ -1,0 +1,16 @@
+{
+  "variant": "xquad_binary",
+  "run_id": "xquad_binary_lam0.10_seed44",
+  "seed": 44,
+  "xquad_lambda": 0.1,
+  "xquad_variant": "binary",
+  "NDCG@10": 0.1277156981059611,
+  "Recall@10": 0.2127659574468085,
+  "Precision@10": 0.02127659574468085,
+  "TailRecall@10": 0.0,
+  "Coverage@10": 0.7169249106078666,
+  "TailExposure@10": 0.07276595383882523,
+  "HeadExposure@10": 0.9272340461611748,
+  "ExposureGini": 0.6574522256851196,
+  "ExposureEntropy": 6.633121490478516
+}

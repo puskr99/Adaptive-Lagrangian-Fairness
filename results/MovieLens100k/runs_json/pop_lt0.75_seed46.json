@@ -1,0 +1,21 @@
+{
+  "variant": "pop",
+  "run_id": "pop_lt0.75_seed46",
+  "seed": 46,
+  "tail_target": null,
+  "static_lam_tail": 0.75,
+  "static_lam_head": 0.375,
+  "best_val_ndcg": 0.1469017965631551,
+  "Precision@10": 0.020319148936170213,
+  "Recall@10": 0.20319148936170212,
+  "NDCG@10": 0.13352202354488032,
+  "AvgRank": 240.13510638297873,
+  "Coverage@10": 0.7097735399284862,
+  "TailRecall@10": 0.09090909090909091,
+  "TailExposure@10": 0.09787232428789139,
+  "HeadExposure@10": 0.337340384721756,
+  "ExposureGini": 0.6655943393707275,
+  "ExposureEntropy": 6.572588920593262,
+  "final_lam_tail": 0.75,
+  "final_lam_head": 0.375
+}

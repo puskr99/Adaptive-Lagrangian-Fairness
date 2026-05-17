@@ -1,0 +1,21 @@
+{
+  "variant": "game",
+  "run_id": "game_t0.20_seed43",
+  "seed": 43,
+  "tail_target": 0.2,
+  "static_lam_tail": null,
+  "static_lam_head": null,
+  "best_val_ndcg": 0.23969965339007165,
+  "Precision@10": 0.004044077614930639,
+  "Recall@10": 0.040440776149306384,
+  "NDCG@10": 0.020601058779635514,
+  "AvgRank": NaN,
+  "Coverage@10": 0.8508278800122975,
+  "TailRecall@10": 0.010700909577314071,
+  "TailExposure@10": 0.09734097123146057,
+  "HeadExposure@10": 0.38367560505867004,
+  "ExposureGini": 0.6495624780654907,
+  "ExposureEntropy": 9.917290687561035,
+  "final_lam_tail": 0.04001723866760733,
+  "final_lam_head": 0.014541885948181158
+}

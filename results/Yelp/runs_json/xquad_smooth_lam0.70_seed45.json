@@ -1,0 +1,16 @@
+{
+  "variant": "xquad_smooth",
+  "run_id": "xquad_smooth_lam0.70_seed45",
+  "seed": 45,
+  "xquad_lambda": 0.7,
+  "xquad_variant": "smooth",
+  "NDCG@10": 0.008401417289293885,
+  "Recall@10": 0.01779219930747621,
+  "Precision@10": 0.0017792199307476205,
+  "TailRecall@10": 0.051899411449973246,
+  "Coverage@10": 0.7279634590891124,
+  "TailExposure@10": 0.7554628849029541,
+  "HeadExposure@10": 0.2445371150970459,
+  "ExposureGini": 0.7872546911239624,
+  "ExposureEntropy": 9.374297142028809
+}

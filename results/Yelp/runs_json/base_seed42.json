@@ -1,0 +1,21 @@
+{
+  "variant": "base",
+  "run_id": "base_seed42",
+  "seed": 42,
+  "tail_target": null,
+  "static_lam_tail": null,
+  "static_lam_head": null,
+  "best_val_ndcg": 0.24798377375926062,
+  "Precision@10": 0.0042966963566279754,
+  "Recall@10": 0.042966963566279756,
+  "NDCG@10": 0.021699886218552056,
+  "AvgRank": NaN,
+  "Coverage@10": 0.8533312837630112,
+  "TailRecall@10": 0.012306046013911182,
+  "TailExposure@10": 0.06775844097137451,
+  "HeadExposure@10": 0.38362985849380493,
+  "ExposureGini": 0.6455517411231995,
+  "ExposureEntropy": 9.93661880493164,
+  "final_lam_tail": 0.0,
+  "final_lam_head": 0.0
+}
