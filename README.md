@@ -119,5 +119,5 @@ Contributions, issues, and discussions are welcome.
 
 For questions or collaboration:
 
-* Email: puskaradhikari65@gmail.com
-* GitHub: puskr99
+* Email:
+* GitHub:
