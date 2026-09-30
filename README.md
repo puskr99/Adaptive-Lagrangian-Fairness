@@ -1,123 +1,131 @@
-# Adaptive Lagrangians for Long-Tail Fairness in Graph Recommendation
+# Adaptive Lagrangian Control of Long-Tail Exposure in Graph Recommendation
 
-This repository contains the official implementation and experimental setup for our work on **balancing recommendation utility and exposure fairness** in graph-based recommender systems.
+Code, per-run results, and figure/table scripts for the paper
 
----
+> Puskar Adhikari and Chantri Polprasert. *Adaptive Lagrangian Control of
+> Long-Tail Exposure in Graph Recommendation.* Submitted to *Knowledge and
+> Information Systems*.
 
-## 📌 Overview
+**ALF** (Adaptive Lagrangian Fairness) treats long-tail exposure as a
+constraint, TailExp@10 ≥ τ, rather than as a penalty with a hand-tuned
+weight. A dual variable is updated from the discrete validation TailExp by
+damped, projected ascent. Its gradient comes from a separate differentiable
+surrogate, so the same controller works with different surrogates:
 
-Modern recommender systems often optimize for accuracy, leading to **popularity bias** and **unfair exposure** for long-tail items.
-This project introduces a **Lagrangian-based optimization framework** to explicitly control the trade-off between:
+* **ALF-S** uses a softmax soft tail-mass proxy over a sampled item pool.
+* **ALF-P** uses the PopPos term of the pairwise popularity-bias loss
+  PBiLoss.
 
-* **Utility** (e.g., NDCG, Precision, Recall)
-* **Fairness** (e.g., long-tail exposure, coverage)
+Baselines are BASE (LightGCN), POP (static softmax penalty), PBiLoss (static
+weight), xQuAD-B/S (post-hoc reranking) and SimGCL. The benchmarks are
+MovieLens-100K, MovieLens-1M and Yelp2018; a GraphSAGE backbone is covered in
+the Online Resource.
 
-Our method operates on **graph-based recommenders** and supports multiple backbones.
+## Repository layout
 
----
+```
+MovieLens100K/lgcn.py     training harness + all experiments, ML-100K
+MovieLens1M/lgcn.py       same, ML-1M
+Yelp/lgcn.py              same, Yelp2018
+*/gs.py                   GraphSAGE experiment (wrapper around lgcn.py --exp graphsage)
+results/{ml100k,ml1m,yelp2018}/   per-run JSONs + aggregated CSVs behind every number in the paper
+analysis/                 scripts that rebuild the paper's tables and figures from results/
+figures/                  figures as they appear in the paper (Fig1-4, FigS1-S4)
+scripts/download_data.sh  fetches the three datasets
+```
 
-## ⚙️ Key Features
+Each `lgcn.py` is the script that produced the released results, exported
+from the research notebook with its cell order unchanged. Some helper
+functions are redefined further down the file, and the last definition is
+the active one. The three files share the same code; they differ in the data
+loader and the per-dataset settings.
 
-* 🔹 Utility–fairness trade-off optimization via **dual (Lagrangian) updates**
-* 🔹 Supports multiple GNN backbones:
+## Setup
 
-  * LightGCN
-  * GraphSAGE
-* 🔹 Evaluation across multiple datasets:
+```bash
+# 1. PyTorch + PyTorch Geometric for your CUDA version, then:
+pip install -r requirements.txt
+# 2. datasets (~60 MB)
+bash scripts/download_data.sh
+```
 
-  * MovieLens 100K
-  * MovieLens 1M
-  * Yelp2018
-* 🔹 Pareto analysis for fairness vs utility
-* 🔹 Modular and extensible training pipeline
+Tested with Python 3.11, PyTorch 2.x and PyG 2.x. The paper's runs used one
+NVIDIA RTX 4090.
 
----
+## Reproducing the paper
 
-## 🏗️ Method
+### A. Tables and figures from the released results (no GPU, about 1 min)
 
-We formulate fairness constraints using a **dual optimization framework**, allowing dynamic adjustment of exposure constraints during training.
+```bash
+python analysis/paper_tables.py          # Tables 3-5 and the Sect. 4.5 checkpoint audit
+python analysis/make_figures_csv.py  --fig-dir figures   # Fig. 1-4, Fig. S1, table_cost.tex
+python analysis/make_figures_json.py --fig-dir figures   # Fig. S2-S4
+```
 
-Core idea:
+These commands reproduce the hypervolume, matched-exposure and
+target-control tables exactly, and the figures pixel for pixel.
 
-* Introduce a fairness constraint on item exposure
-* Optimize using **Lagrangian multipliers**
-* Learn trade-offs instead of fixing hyperparameters
+### B. Retraining
 
----
-
-## 📊 Evaluation Metrics
-
-We evaluate both utility and fairness:
-
-**Utility:**
-
-* NDCG@K
-* Precision@K
-* Recall@K
-
-**Fairness / Exposure:**
-
-* Coverage@K
-* Average Rank
-* Tail Exposure
-
----
-
-## ▶️ Running Experiments
-
-Example:
+Run the script from its dataset folder and choose one or more experiments:
 
 ```bash
 cd MovieLens1M
-python Exp-lgcn.py
+python lgcn.py --list                  # show the available experiments
+python lgcn.py --exp alf_s             # ALF-S target sweep      -> pareto_sweep.csv
+python lgcn.py --exp alf_p             # ALF-P target sweep      -> alf_pbi_eta_1_sweep.csv
+python lgcn.py --exp pop pbiloss       # static baselines        -> pop_grid.csv, pbiloss.csv
+python lgcn.py --exp xquad simgcl      # xquad needs the BASE checkpoints (run base_alf first)
+python lgcn.py --exp ablation
+python gs.py                           # GraphSAGE               -> graphsage.csv
 ```
 
-```bash
-cd Yelp
-python Exp-gs.py
-```
+Outputs go to `./patch_diff_out/`, with one JSON per run plus the aggregated
+CSV. Runs whose JSON already exists are skipped, so an interrupted sweep
+resumes where it stopped. To rebuild a CSV from the released JSONs without
+training, copy `results/<dataset>/` to `<Dataset>/patch_diff_out/` and run
+the same command.
 
-#### Note: All experiments files for the MoviLens100k are in ipynb format.
+Total wall-clock time for all released runs on one RTX 4090 is about 2 h for
+ML-100K, 11 h for ML-1M and 47 h for Yelp2018.
 
----
+**Checkpoint protocol.** Every method reports the validation-rule
+checkpoint, with one exception: ALF-S on ML-1M and Yelp2018 reports the
+final training state (paper Sect. 4.5). `--exp alf_s` in
+`MovieLens1M/lgcn.py` and `Yelp/lgcn.py` sets `SELECT_FINAL_STATE = True`
+for that sweep only.
 
-# Generate the figure
-```bash
-mkdir -p pareto_runs/ml100k pareto_runs/ml1m pareto_runs/yelp
-cp -r MovieLens100K/pareto_lgcn_pareto_out/runs_json/   pareto_runs/ml1m/
-cp -r MovieLens1M/pareto_lgcn_pareto_out/runs_json/   pareto_runs/ml1m/
-cp -r Yelp/pareto_lgcn_pareto_out/runs_json/   pareto_runs/ml1m/
+## Main settings
 
-python make_3_panel_pareto.py --root pareto_runs --out figures/pareto_3panel
-```
+| | |
+|---|---|
+| Backbone | LightGCN (2 layers, d = 64, cosine scoring, softmax base loss); GraphSAGE in Online Resource 1 |
+| Split | MovieLens: per-user temporal leave-one-out. Yelp2018: official KGAT test split, one random training interaction per user held out for validation |
+| Tail | least popular 20% of items with at least 5 training interactions; metrics at K = 10 |
+| Dual update | driven by the discrete validation TailExp@10, every 20 epochs after a 50-epoch warm-up; damping β = 0.6, λ ≤ 5 |
+| ALF-S | softmax tail mass over 5,000 items sampled with replacement; temperature 0.10 (MovieLens) or 0.03 (Yelp2018); fairness term every 2 epochs; η = 0.3 |
+| ALF-P | PBiLoss PopPos term on every batch, η = 1.0 |
+| Seeds | 42, 43, 44, 45, 46 |
 
----
+The full per-dataset hyperparameters are in each script's `Config` class and
+in Online Resource 1, Table S1.
 
-## 📈 Results
+## Citation
 
-We report consistent improvements in:
+See `CITATION.cff`. The bibliographic entry will be updated on publication.
 
-* Long-tail exposure
-* Coverage
+## License
 
-with controlled trade-offs in:
+Code: MIT (see `LICENSE`).
 
-* NDCG
-* Recall
+The datasets are not redistributed here:
 
-Pareto fronts are provided for all datasets.
+* MovieLens is subject to the GroupLens terms of use
+  (https://grouplens.org/datasets/movielens/).
+* Yelp2018 is the version released with KGAT
+  (https://github.com/xiangwang1223/knowledge_graph_attention_network).
 
----
+## Contact
 
-## 🤝 Contributing
-
-Contributions, issues, and discussions are welcome.
-
----
-
-## 📬 Contact
-
-For questions or collaboration:
-
-* Email:
-* GitHub:
+Puskar Adhikari (puskar.adhikari@alumni.ait.asia) and Chantri Polprasert
+(chantri@ait.asia), Asian Institute of Technology.

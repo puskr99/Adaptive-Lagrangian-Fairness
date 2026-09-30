@@ -1,0 +1,11 @@
+{
+  "dataset": "yelp",
+  "variant": "binary",
+  "lam": 0.3,
+  "seed": 45,
+  "NDCG@K": 0.009808480052880438,
+  "Recall@K": 0.02228361684493034,
+  "Coverage@K": 0.8466914269388831,
+  "TailExposure@K": 0.120185986161232,
+  "ExposureGini": 0.644579073280817
+}

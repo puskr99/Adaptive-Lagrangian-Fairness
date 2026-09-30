@@ -1,0 +1,25 @@
+# Python / notebooks
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# Training outputs (released results live in results/)
+**/patch_diff_out/
+**/pareto_lgcn_pareto_out/
+**/pareto_gs_*_out/
+**/models/
+*.pth
+*.pt
+
+# Datasets: not redistributed, fetch with scripts/download_data.sh
+MovieLens100K/ml-100k/
+MovieLens1M/ml-1m/
+Yelp/yelp2018/
+*.zip
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/

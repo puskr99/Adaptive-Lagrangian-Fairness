@@ -1,0 +1,11 @@
+{
+  "dataset": "ml100k",
+  "variant": "smooth",
+  "lam": 0.5,
+  "seed": 43,
+  "NDCG@K": 0.03654766248344701,
+  "Recall@K": 0.0797872340425532,
+  "Coverage@K": 0.6483909415971395,
+  "TailExposure@K": 0.5653191208839417,
+  "ExposureGini": 0.7369218674714071
+}

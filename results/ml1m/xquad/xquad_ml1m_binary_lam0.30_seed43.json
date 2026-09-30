@@ -1,0 +1,11 @@
+{
+  "dataset": "ml1m",
+  "variant": "binary",
+  "lam": 0.3,
+  "seed": 43,
+  "NDCG@K": 0.028743914022491622,
+  "Recall@K": 0.06160980457105002,
+  "Coverage@K": 0.8471922246220303,
+  "TailExposure@K": 0.09657171368598938,
+  "ExposureGini": 0.624698158960135
+}

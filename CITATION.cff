@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use this code or the released results, please cite the paper."
+title: "Adaptive Lagrangian Control of Long-Tail Exposure in Graph Recommendation"
+type: software
+authors:
+  - family-names: Adhikari
+    given-names: Puskar
+    affiliation: "Asian Institute of Technology"
+  - family-names: Polprasert
+    given-names: Chantri
+    affiliation: "Asian Institute of Technology"
+repository-code: "https://github.com/puskr99/Adaptive-Lagrangian-Fairness"
+license: MIT
+preferred-citation:
+  type: article
+  title: "Adaptive Lagrangian Control of Long-Tail Exposure in Graph Recommendation"
+  authors:
+    - family-names: Adhikari
+      given-names: Puskar
+    - family-names: Polprasert
+      given-names: Chantri
+  journal: "Knowledge and Information Systems"
+  status: submitted
