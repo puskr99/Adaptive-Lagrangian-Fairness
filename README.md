@@ -57,8 +57,8 @@ NVIDIA RTX 4090.
 ### A. Tables and figures from the released results (no GPU, about 1 min)
 
 ```bash
-python analysis/paper_tables.py          # Tables 3-5 and the Sect. 4.5 checkpoint audit
-python analysis/make_figures_csv.py  --fig-dir figures   # Fig. 1-4, Fig. S1, table_cost.tex
+python analysis/paper_tables.py          # Tables 3-5, the Sect. 4.5 checkpoint audit, Table S14
+python analysis/make_figures_csv.py  --fig-dir figures   # Fig. 1-4, Fig. S1
 python analysis/make_figures_json.py --fig-dir figures   # Fig. S2-S4
 ```
 
@@ -72,11 +72,12 @@ Run the script from its dataset folder and choose one or more experiments:
 ```bash
 cd MovieLens1M
 python lgcn.py --list                  # show the available experiments
-python lgcn.py --exp alf_s             # ALF-S target sweep      -> pareto_sweep.csv
+python lgcn.py --exp base              # BASE                    -> phase4_grid.csv
+python lgcn.py --exp alf_s             # ALF-S target sweep      -> pareto_sweep.csv (+ alf_s_dual.csv, pareto_sweep_rule.csv)
 python lgcn.py --exp alf_p             # ALF-P target sweep      -> alf_pbi_eta_1_sweep.csv
 python lgcn.py --exp pop pbiloss       # static baselines        -> pop_grid.csv, pbiloss.csv
-python lgcn.py --exp xquad simgcl      # xquad needs the BASE checkpoints (run base_alf first)
-python lgcn.py --exp ablation
+python lgcn.py --exp xquad simgcl      # xquad reranks the BASE checkpoints (run base first)
+python lgcn.py --exp ablation scoring  # controller ablation, cosine vs inner-product scoring
 python gs.py                           # GraphSAGE               -> graphsage.csv
 ```
 
@@ -89,11 +90,24 @@ the same command.
 Total wall-clock time for all released runs on one RTX 4090 is about 2 h for
 ML-100K, 11 h for ML-1M and 47 h for Yelp2018.
 
-**Checkpoint protocol.** Every method reports the validation-rule
-checkpoint, with one exception: ALF-S on ML-1M and Yelp2018 reports the
-final training state (paper Sect. 4.5). `--exp alf_s` in
-`MovieLens1M/lgcn.py` and `Yelp/lgcn.py` sets `SELECT_FINAL_STATE = True`
-for that sweep only.
+On ML-100K the BASE experiment is called `base_alf` (it also trains ALF-S at
+the default target), and `--exp audit` recomputes the checkpoint audit from
+existing JSONs. On ML-1M and Yelp2018, BASE and POP are trained with a
+500-epoch cap (`BASELINE_EPOCHS`); all other runs use up to 1000 epochs.
+
+**Checkpoint protocol.** Every run reports the validation-rule checkpoint
+(paper Sect. 4.5), with one exception: the ALF-S sweep on ML-1M and Yelp2018
+reports the final training state. On those two datasets `--exp alf_s` trains
+each run once and evaluates it at both checkpoints, so the released results
+contain both. `pareto_sweep.csv` holds the final state used in the paper,
+`pareto_sweep_rule.csv` the rule checkpoint, and `alf_s_dual.csv` both side by
+side (Online Resource 1, Table S14).
+
+**Determinism.** LightGCN runs are deterministic on a fixed GPU and software
+stack; in our checks, retraining reproduced the released test metrics to at
+least four decimals.
+GraphSAGE uses scatter operations that are not deterministic on GPU, so
+`graphsage.csv` reproduces only up to run-to-run noise.
 
 ## Main settings
 

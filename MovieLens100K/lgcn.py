@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-# coding: utf-8
+"""ALF training harness and experiments on MovieLens-100K.
 
-# In[281]:
+Run `python lgcn.py --list` for the available experiments.
+"""
 
-# --- CELL 1: Imports & Setup ---
-# %pip install torch torch-geometric pandas numpy scikit-learn matplotlib seaborn tqdm transformers
+# --- Imports & Setup ---
 
 import torch
 import torch.nn as nn
@@ -56,8 +56,8 @@ _EXPERIMENTS = {
     "ablation": "controller ablation A1/A2/A3 (ablation.csv)",
     "simgcl": "SimGCL baseline (simgcl.csv)",
     "graphsage": "GraphSAGE backbone: BASE and ALF-S (graphsage.csv)",
+    "scoring": "scoring diagnostic: BASE with cosine vs inner-product scoring (score_*_base_seed*.json)",
     "audit": "checkpoint-selection audits over existing JSONs (no training)",
-    "legacy": "earlier GAME-era grids kept for provenance (not used in the paper)",
 }
 _ap = _argparse.ArgumentParser(add_help=True)
 _ap.add_argument("--exp", nargs="+", default=[], metavar="NAME",
@@ -75,15 +75,8 @@ if _bad:
 
 def _want(name):
     """True if experiment `name` was requested on the command line."""
-    if name == "legacy":
-        return "legacy" in _ARGS.exp          # never part of 'all'
     return name in _ARGS.exp or "all" in _ARGS.exp
 
-
-# When True, train_model() reports the final training state instead of the
-# validation-rule checkpoint. The paper uses this for ALF-S on ML-1M and
-# Yelp2018 only (Sect. 4.5); it is switched on around that sweep below.
-SELECT_FINAL_STATE = False
 
 import warnings
 warnings.filterwarnings("ignore")
@@ -93,118 +86,7 @@ device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 print(f"Using device: {device}")
 
 
-# In[282]:
-
-
-# class Config:
 #     # =====================
-#     # Dataset
-#     # =====================
-#     dataset_name = "ml-100k"
-
-#     # =====================
-#     # Model
-#     # =====================
-#     embedding_dim = 64
-#     hidden_dim = 64
-#     num_layers = 2
-#     dropout = 0.0
-
-#     # =====================
-#     # Training
-#     # =====================
-#     batch_size = 1024
-#     lr = 4e-3
-#     epochs = 500
-#     early_stop_patience = 10
-#     weight_decay = 0.0
-#     l2_reg = 1e-4
-
-#     # =====================
-#     # Paths / Utility
-#     # =====================
-#     use_paths = False
-#     path_weight_init = 0.01
-#     path_coeff = 0.05   # how much it affects (-) the loss
-#     path_margin = 0.05
-
-#     # =====================
-#     # Multi-Stakeholder Fairness
-#     # =====================
-#     use_bias_penalty = False
-#     use_game_theory = False
-
-#     # population splits
-#     head_frac = 0.10
-#     tail_frac = 0.20
-
-#     # targets (VALIDATION constraints)
-#     head_target = 0.30          # max head exposure
-#     tail_target = 0.15          # min tail exposure
-#     entropy_target = 6.3        # min exposure entropy
-
-#     # =====================
-#     # Dual variables (λ)
-#     # =====================
-#     lam_head = 0.0
-#     lam_tail = 0.0
-#     lam_plat = 0.0
-
-#     eta_tail = 0.09
-#     eta_head = 0.05
-#     eta_plat = 0.01
-
-#     lam_max_tail = 5.0
-#     lam_max_head = 1.0
-#     lam_max_plat = 0.2
-
-#     use_optimistic = True
-#     prev_v_head = 0.0
-#     prev_v_tail = 0.0
-#     prev_v_plat = 0.0
-
-#     margin_train=0.08
-
-#     # =====================
-#     # Proxy control
-#     # =====================
-#     tau_proxy = 0.1
-#     proxy_scale_head = 2.5
-#     proxy_scale_tail = 9.5 #8.5
-#     proxy_scale_plat = 1.0
-
-#     # =====================
-#     # Backbone toggles
-#     # =====================
-#     use_lightgcn = True
-#     use_bert = False
-#     use_attention = False
-#     use_intent = False
-
-#     # Dual control
-#     game_warmup_epochs = 50
-#     dual_damping = 0.4
-
-#     # Tail candidates
-#     num_tail_cand = 6#7
-#     head_tail_mix_ratio = 0.8
-
-#     # =====================
-#     # Seed
-#     # =====================
-#     torch_random_seed = 42
-
-#     # =====================
-#     # Global exposure smoothing
-#     # =====================
-#     use_global_exposure = False
-#     global_expo_coeff = 0.07      # start small
-
-# cfg = Config()
-# torch.manual_seed(cfg.torch_random_seed)
-
-
-# In[283]:
 
 
 class Config:
@@ -214,10 +96,10 @@ class Config:
     embedding_dim = 64
     hidden_dim = 64
     num_layers = 2
-    dropout = 0.0        # ← LightGCN standard, no dropout
+    dropout = 0.0        # LightGCN standard, no dropout
 
     # Training
-    batch_size = 2048    # keep same
+    batch_size = 2048
     lr = 1e-3
     epochs = 1000
     early_stop_patience = 20
@@ -237,11 +119,8 @@ class Config:
     lam_tail = 0.0
     lam_plat = 0.0
 
-    # eta_tail = 0.07
-    # eta_head = 0.04
-    # eta_plat = 0.02
 
-    eta_tail = 0.3        # can stay the same
+    eta_tail = 0.3
     eta_head = 0.0         # disabled
     eta_plat = 0.03
 
@@ -249,9 +128,6 @@ class Config:
     lam_max_head = 0.0
     lam_max_plat = 0.5
 
-    # lam_max_tail = 0.0 
-    # lam_max_head = 1.0
-    # lam_max_plat = 0.5
 
     margin_train = 0.08
 
@@ -264,7 +140,7 @@ class Config:
     proxy_scale_plat = 1.0
 
     # Backbone
-    use_lightgcn = True  # ← key difference
+    use_lightgcn = True
     use_bert = False
     use_attention = False
     use_intent = False
@@ -299,10 +175,7 @@ cfg = Config()
 torch.manual_seed(cfg.torch_random_seed)
 
 
-# In[284]:
-
-
-# --- CELL: FIXED DATA LOADING (WITH TIMESTAMP) ---
+# --- Data loading (with timestamps) ---
 
 def load_movielens_100k():
     # 1. Ratings: u.data → 4 columns: user_id, item_id, rating, timestamp
@@ -349,14 +222,7 @@ print(f"  Columns: {list(ratings_df.columns)}")
 print(f"  Sample: {ratings_df.iloc[0].to_dict()}")
 
 
-# In[285]:
-
-
 print(ratings_df.columns)
-ratings_df.head()
-
-
-# In[286]:
 
 
 def temporal_train_val_test_split(df):
@@ -387,14 +253,8 @@ def temporal_train_val_test_split(df):
 train_ratings, val_ratings, test_ratings = temporal_train_val_test_split(ratings_df)
 
 
-# In[287]:
-
-
 valid_item_ids = sorted(train_ratings["item_id"].unique())
 item_id_map = {old: new for new, old in enumerate(valid_item_ids)}
-
-
-# In[288]:
 
 
 def remap_items_df(df):
@@ -407,14 +267,8 @@ val_ratings   = remap_items_df(val_ratings)
 test_ratings  = remap_items_df(test_ratings)
 
 
-# In[289]:
-
-
 movies_df = movies_df[movies_df["item_id"].isin(item_id_map)].copy()
 movies_df["item_id"] = movies_df["item_id"].map(item_id_map)
-
-
-# In[290]:
 
 
 train_pairs = list(zip(train_ratings.user_id, train_ratings.item_id))
@@ -430,9 +284,6 @@ def build_user_dict(df):
 
 user_to_items_train = build_user_dict(train_ratings)
 user_to_items_all   = build_user_dict(pd.concat([train_ratings, val_ratings, test_ratings]))
-
-
-# In[291]:
 
 
 class TripartiteGraphBuilder:
@@ -498,9 +349,6 @@ builder = TripartiteGraphBuilder(
 graph = builder.build().to(device)
 
 
-# In[292]:
-
-
 train_pairs = list(zip(train_ratings.user_id, train_ratings.item_id))
 val_pairs   = list(zip(val_ratings.user_id,   val_ratings.item_id))
 test_pairs  = list(zip(test_ratings.user_id,  test_ratings.item_id))
@@ -518,42 +366,33 @@ user_to_items_all = build_user_dict(
 )
 
 
-# In[293]:
-
-
 num_items = graph["item"].num_nodes
 
 assert max(i for s in user_to_items_train.values() for i in s) < num_items
 assert max(i for s in user_to_items_all.values() for i in s) < num_items
 
-print("✅ user_to_items dicts are consistent with graph")
-
-
-# In[294]:
+print("user_to_items dicts are consistent with graph")
 
 
 num_items = graph['item'].num_nodes
 
-# 1️⃣ No out-of-range items in training dict
+# 1. No out-of-range items in training dict
 assert max(i for s in user_to_items_train.values() for i in s) < num_items
 
-# 2️⃣ No out-of-range items in ALL dict
+# 2. No out-of-range items in ALL dict
 assert max(i for s in user_to_items_all.values() for i in s) < num_items
 
-# 3️⃣ val/test items are subset of train items
+# 3. val/test items are subset of train items
 assert set(val_ratings.item_id).issubset(set(train_ratings.item_id))
 assert set(test_ratings.item_id).issubset(set(train_ratings.item_id))
 
-print("✅ user_to_items dicts aligned with model")
-
-
-# In[295]:
+print("user_to_items dicts aligned with model")
 
 
 # File path for cached embeddings
 BERT_EMB_PATH = "item_bert_embeddings.pt"
 
-# --- CELL 5: BERT Item Embeddings (Modular Feature Extractor with Caching) ---
+# --- BERT Item Embeddings (Modular Feature Extractor with Caching) ---
 if cfg.use_bert:
     class BERTItemEncoder:
         def __init__(self):
@@ -583,34 +422,28 @@ if cfg.use_bert:
 
     # ========== LOAD OR COMPUTE ==========
     if os.path.exists(BERT_EMB_PATH):
-        print("✅ Loading cached BERT embeddings...")
+        print("Loading cached BERT embeddings...")
         item_bert_embeddings = torch.load(BERT_EMB_PATH, map_location=device)
     else:
-        print("⚙️ Computing BERT embeddings...")
+        print("Computing BERT embeddings...")
         bert_encoder = BERTItemEncoder()
         item_bert_embeddings = bert_encoder.encode(item_texts)
         torch.save(item_bert_embeddings, BERT_EMB_PATH)
-        print(f"💾 Saved BERT embeddings to {BERT_EMB_PATH}")
+        print(f"Saved BERT embeddings to {BERT_EMB_PATH}")
 
     # Inject BERT embeddings into graph
     graph['item'].x = item_bert_embeddings.to(device)
     print(f"Injected BERT embeddings: {graph['item'].x.shape}")
 else:
-    # FIXED: If no BERT, random init for items (hidden_dim)
+    # If no BERT, random init for items (hidden_dim)
     print("Skipping BERT—using random hidden_dim inits for items.")
     graph['item'].x = torch.randn(graph['item'].num_nodes, cfg.hidden_dim, device=device) * 0.01
 
-    # After graph['item'].x = ... (random or BERT)
-    # print(f"Debug: Item x std={graph['item'].x.std():.3f} (expect >0.01 for variety)")
-    # After user/cat avgs
 
     print(f"Random item inits: {graph['item'].x.shape}")
 
 
-# In[296]:
-
-
-# --- NEW CELL: FIX 1: BERT-AVERAGED NODE INITIALIZATION ---
+# --- BERT-averaged node initialization ---
 if cfg.use_bert:
     print("Initializing user and category embeddings from item BERTs...")
 
@@ -639,14 +472,11 @@ if cfg.use_bert:
     print(f"User init norm: {user_x.norm(dim=1).mean():.2f} (BERT avg)")
     print(f"Cat init norm: {cat_x.norm(dim=1).mean():.2f}")
 else:
-    #: If no BERT, random hidden_dim for user/cat too
+    # If no BERT, random hidden_dim for user/cat too
     print("Skipping BERT avgs—using random hidden_dim inits for user/cat.")
     graph['user'].x = torch.randn(graph['user'].num_nodes, cfg.hidden_dim, device=device) * 0.01
     graph['category'].x = torch.randn(graph['category'].num_nodes, cfg.hidden_dim, device=device) * 0.01
     print(f"Random user/cat inits: {graph['user'].x.shape}")
-
-
-# In[297]:
 
 
 class LightGCNEncoder(nn.Module):
@@ -693,7 +523,7 @@ class LightGCNEncoder(nn.Module):
             x = conv(x, edge_index)
             out = out + x
 
-        out = out / (self.num_layers + 1)   # ← restore this
+        out = out / (self.num_layers + 1)
 
         user_emb = out[:self.num_users]
         item_emb = out[self.num_users:]
@@ -716,9 +546,6 @@ class LightGCNEncoder(nn.Module):
             "user": out[:self.num_users],
             "item": out[self.num_users:],
         }
-
-
-# In[298]:
 
 
 class HeteroSAGEEncoder(nn.Module):
@@ -760,17 +587,14 @@ class HeteroSAGEEncoder(nn.Module):
         return out
 
 
-# In[299]:
-
-
-# --- CELL 9: Path Aggregator (Attention) ---
+# --- Path Aggregator (Attention) ---
 class PathAggregator(nn.Module):
     def __init__(self, hidden_dim):
         super().__init__()
 
         self.attn_mlp = nn.Sequential(
-            nn.Linear(hidden_dim, 128),  # Up from 64
-            nn.ReLU(),  # FIXED: ReLU > Tanh for positive scores
+            nn.Linear(hidden_dim, 128),
+            nn.ReLU(),  # ReLU keeps attention scores positive
             nn.Linear(128, 64),
             nn.ReLU(),
             nn.Linear(64, 1)
@@ -783,14 +607,10 @@ class PathAggregator(nn.Module):
         if not cfg.use_attention or len(path_embs) == 0:
             return torch.mean(path_embs, dim=0) if len(path_embs) > 0 else torch.zeros(cfg.hidden_dim, device=path_embs.device)
 
-        # In PathAggregator.forward()
         scores = self.attn_mlp(path_embs).squeeze(-1)
         topk_vals, topk_idx = torch.topk(scores, k=min(3, len(scores)))
         weights = F.softmax(topk_vals, dim=0)
         return torch.sum(weights.unsqueeze(-1) * path_embs[topk_idx], dim=0)
-
-
-# In[300]:
 
 
 class GraphGameRec(nn.Module):
@@ -977,7 +797,6 @@ class GraphGameRec(nn.Module):
         return torch.log1p(pop) / self.max_pop
 
     # =========================
-    # Intent (optional)
     # =========================
     def compute_user_intent(self, u, x_dict, k=3):
         items = self.user_items[u]
@@ -1028,23 +847,7 @@ class GraphGameRec(nn.Module):
      # =========================
     # Scoring (NO fairness penalty here)
     # =========================
-    # def score_pair(self, u, i, x_dict):
-    #     z_u = F.normalize(x_dict["user"][u], dim=-1)
-    #     z_i = F.normalize(x_dict["item"][i], dim=-1)
 
-    #     score = torch.dot(z_u, z_i)
-
-    #     if self.cfg.use_paths:
-    #         p_u = self.compute_user_path_profile(u, x_dict)
-    #         if p_u is not None:
-    #             score = score + self.path_weight * torch.dot(p_u, z_i)
-
-    #     if getattr(self.cfg, "use_intent", False):
-    #         z_int = self.compute_user_intent(u, x_dict)
-    #         if z_int is not None:
-    #             score = score + self.cfg.intent_weight * torch.dot(z_int, z_i)
-
-    #     return score
 
     def score_pair(self, u, i, x_dict, p_cache=None):
         items = torch.tensor([i], dtype=torch.long, device=x_dict["item"].device)
@@ -1094,7 +897,7 @@ class GraphGameRec(nn.Module):
             if z_int is not None:
                 scores = scores + self.cfg.intent_weight * (z_items @ z_int)
 
-        # ❌ IMPORTANT: no popularity/bias penalty here anymore
+        # no popularity/bias penalty in scoring
 
         if rated_items:
             scores[list(rated_items)] = -1e9
@@ -1122,24 +925,12 @@ class GraphGameRec(nn.Module):
     
         return p_u_batch, valid_batch
 
-# In[80]:
-
 
 train_graph = graph
 
 
-
-# In[302]:
-
-
-# Replace only Cell 8 with the code above
 model = GraphGameRec(train_graph=train_graph, cfg=cfg).to(device)
 optimizer = torch.optim.Adam(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
-
-model
-
-
-# In[303]:
 
 
 def get_batch(
@@ -1149,7 +940,7 @@ def get_batch(
     p_head=None,
     p_tail=None,
     mix=cfg.head_tail_mix_ratio,
-    oversample_factor=3,  # key trick
+    oversample_factor=3,
 ):
     assert p_head is not None and p_tail is not None
 
@@ -1177,7 +968,7 @@ def get_batch(
         neg_tail = torch.multinomial(p_tail, B * n_tail, replacement=True).view(B, n_tail)
         neg_pool = torch.cat([neg_head, neg_tail], dim=1)  # (B, n_draw)
 
-        # Filter rated items still needs care — simplest fast version:
+        # Filter out rated items
         neg_items = []
         for bi, u in enumerate(valid_users):
             rated = user_to_items_all[u]
@@ -1196,9 +987,6 @@ def get_batch(
         )
 
 
-# In[304]:
-
-
 def build_neg_sampling_dist(item_pop, alpha=0.5, eps=1.0):
     """
     item_pop: 1D tensor [num_items] (train popularity)
@@ -1210,9 +998,6 @@ def build_neg_sampling_dist(item_pop, alpha=0.5, eps=1.0):
     return probs
 
 
-# In[305]:
-
-
 def build_pop_sampling_dist(item_pop, alpha=0.7, eps=1.0):
     # head-biased (hard negatives)
     w = (item_pop.float() + eps).pow(alpha)
@@ -1222,9 +1007,6 @@ def build_invpop_sampling_dist(item_pop, alpha=0.2, eps=1.0):
     # tail-biased exploration
     w = 1.0 / (item_pop.float() + eps).pow(alpha)
     return (w / w.sum())
-
-
-# In[306]:
 
 
 @torch.no_grad()
@@ -1242,9 +1024,6 @@ def popularity_exposure_at_k(pairs, user_to_items_train, k=10, p_cache=None):
         exps.append(torch.log1p(pop[topk_idx]).mean().item())
 
     return float(np.mean(exps))
-
-
-# In[307]:
 
 
 @torch.no_grad()
@@ -1290,9 +1069,6 @@ def head_exposure_at_k(
     return float(np.mean(fracs))
 
 
-# In[308]:
-
-
 @torch.no_grad()
 def tail_recall_at_k(
     model,
@@ -1317,10 +1093,6 @@ def tail_recall_at_k(
         hits.append(int(gt_item in topk.tolist()))
 
     return float(np.mean(hits)) if hits else float("nan")
-
-
-# In[309]:
-
 
 
 @torch.no_grad()
@@ -1376,9 +1148,6 @@ def item_exposure_vector(
     return exposure
 
 
-# In[310]:
-
-
 @torch.no_grad()
 def tail_exposure_at_k(
     model,
@@ -1406,9 +1175,6 @@ def tail_exposure_at_k(
     return float(tail_expo / total_expo)
 
 
-# In[311]:
-
-
 def exposure_gini(exposure):
     x = exposure.cpu().numpy()
     x = np.sort(x)
@@ -1420,9 +1186,6 @@ def exposure_gini(exposure):
 def exposure_entropy(exposure):
     x = exposure.clamp(min=1e-12)
     return float(-(x * torch.log(x)).sum().item())
-
-
-# In[312]:
 
 
 @torch.no_grad()
@@ -1447,9 +1210,6 @@ def arp_at_k(
     return float(np.mean(per_user)) if per_user else float("nan")
 
 
-# In[313]:
-
-
 @torch.no_grad()
 def tail_arp_at_k(pairs, user_to_items_train, tail_items, k=10):
     model.eval()
@@ -1466,9 +1226,6 @@ def tail_arp_at_k(pairs, user_to_items_train, tail_items, k=10):
         per_user_arp.append(pop[topk].mean().item())
 
     return float(np.mean(per_user_arp)) if per_user_arp else float("nan")
-
-
-# In[314]:
 
 
 @torch.no_grad()
@@ -1501,9 +1258,6 @@ def ild_at_k(
     return float(np.mean(ilds))
 
 
-# In[315]:
-
-
 def greedy_fair_rerank(scores, item_pop, k=10, alpha=0.2):
     """
     alpha ↑ = more fairness
@@ -1512,9 +1266,6 @@ def greedy_fair_rerank(scores, item_pop, k=10, alpha=0.2):
     fair_scores = scores - alpha * pop_norm
     _, topk = torch.topk(fair_scores, k)
     return topk
-
-
-# In[316]:
 
 
 def multi_negative_softmax_loss(
@@ -1526,12 +1277,12 @@ def multi_negative_softmax_loss(
     z_neg: (B, K, D)
     """
 
-    # 1️⃣ Normalize embeddings (CRITICAL)
+    # 1. Normalize embeddings
     z_u   = F.normalize(z_u, dim=-1)
     z_pos = F.normalize(z_pos, dim=-1)
     z_neg = F.normalize(z_neg, dim=-1)
 
-    # 2️⃣ Compute logits
+    # 2. Compute logits
     pos_logits = torch.sum(z_u * z_pos, dim=-1, keepdim=True)  # (B,1)
     neg_logits = torch.sum(
         z_u.unsqueeze(1) * z_neg, dim=-1
@@ -1539,7 +1290,7 @@ def multi_negative_softmax_loss(
 
     logits = torch.cat([pos_logits, neg_logits], dim=1) / tau
 
-    # 3️⃣ Cross-entropy
+    # 3. Cross-entropy
     labels = torch.zeros(
         logits.size(0),
         dtype=torch.long,
@@ -1549,20 +1300,7 @@ def multi_negative_softmax_loss(
     return F.cross_entropy(logits, labels)
 
 
-# In[317]:
-
-
-# def dual_update_lambda(lam, v, prev_v, eta, lam_max, optimistic=True):
-#     # v = head_expo - tau (signed)
-#     if optimistic:
-#         v_hat = 2.0 * v - prev_v
-#         lam = lam + eta * v_hat
-#     else:
-#         lam = lam + eta * v
-#     lam = float(np.clip(lam, 0.0, lam_max))
-#     return lam, v
-
-# New damped + projected update
+# damped, projected dual update
 def dual_update_lambda(lam, v, prev_v, eta, lam_max, optimistic=True, damping=0.9):
     if optimistic:
         v_hat = 2.0 * v - prev_v
@@ -1575,35 +1313,6 @@ def dual_update_lambda(lam, v, prev_v, eta, lam_max, optimistic=True, damping=0.
     return lam_new, v
 
 
-# In[318]:
-
-
-# def damped_dual_update(lam, grad, eta, lam_max, beta):
-#     new_lam = lam + eta * grad
-#     lam = beta * lam + (1.0 - beta) * new_lam
-#     return float(np.clip(lam, 0.0, lam_max))
-
-# def damped_dual_update(lam, grad, eta, lam_max, beta):
-#     # Normalize the gradient so step size is more stable
-#     grad = grad / (abs(grad) + 0.05)   # soft normalization
-#     new_lam = lam + eta * grad
-#     lam = beta * lam + (1.0 - beta) * new_lam
-#     return float(np.clip(lam, 0.0, lam_max))
-
-# def damped_dual_update(lam, grad, eta, lam_max, beta, eps=0.05):
-#     """
-#     Scale-robust dual update.
-    
-#     - Normalizes the gradient so step size is more stable across datasets
-#     - Still uses exponential smoothing (damping)
-#     """
-#     # Soft normalization of the gradient
-#     grad_normalized = grad / (abs(grad) + eps)
-    
-#     new_lam = lam + eta * grad_normalized
-#     lam = beta * lam + (1.0 - beta) * new_lam
-#     return float(np.clip(lam, 0.0, lam_max))
-
 def damped_dual_update(lam, grad, eta, lam_max, beta, eps=0.05):
     # Milder normalization
     grad_normalized = np.clip(grad, -1.0, 1.0)   # or: grad / (abs(grad) + eps)
@@ -1614,18 +1323,12 @@ def damped_dual_update(lam, grad, eta, lam_max, beta, eps=0.05):
     return float(np.clip(lam, 0.0, lam_max))
 
 
-# In[319]:
-
-
 user_to_items_train_set = {}
 user_to_items_train_list = {}
 
 for u, items in user_to_items_train.items():
     user_to_items_train_set[u] = set(items)
     user_to_items_train_list[u] = list(items)
-
-
-# In[320]:
 
 
 num_items = model.get_embeddings()["item"].size(0)
@@ -1637,481 +1340,36 @@ print("bad users:", bad[:5])
 assert len(bad) == 0
 
 
-# In[321]:
-
-
-# def train_model(
-#     model,
-#     cfg,
-#     save_path="models/graph_game_rec_model.pth",
-#     eval_every=20,
-#     patience=None,
-#     min_delta=5e-4,
-#     K=10,
-#     MIN_INTERACTIONS=5,
-#     margin=None,
-#     tau_tail=0.10,
-#     fairness_every=2,
-# ):
-#     if patience is None:
-#         patience = cfg.early_stop_patience
-#     if margin is None:
-#         margin = cfg.margin_train
-
-#     optimizer = torch.optim.Adam(
-#         model.parameters(),
-#         lr=cfg.lr,
-#         weight_decay=cfg.weight_decay
-#     )
+#     # ------------------------------------------------------
 
 #     # ------------------------------------------------------
-#     # AMP setup (Fix 1)
 #     # ------------------------------------------------------
-#     use_amp = (device.type == "cuda")
-#     scaler  = torch.cuda.amp.GradScaler(enabled=use_amp)
 
-#     # ------------------------------------------------------
-#     # torch.compile (Fix 5) — speeds up model.get_embeddings.
-#     # If you hit compile errors, comment this block out.
-#     # ------------------------------------------------------
-#     # try:
-#     #     model.get_embeddings = torch.compile(
-#     #         model.get_embeddings, mode="reduce-overhead", dynamic=False
-#     #     )
-#     # except Exception as e:
-#     #     print(f"torch.compile skipped: {e}")
-
-#     user_list = list(user_to_items_train.keys())
-
-#     best_ndcg = -float("inf")
-#     bad_epochs = 0
-
-#     print(
-#         f"\nTraining {cfg.epochs} epochs | "
-#         f"GT={cfg.use_game_theory} | "
-#         f"BiasPenalty={cfg.use_bias_penalty} | "
-#         f"Paths={cfg.use_paths} | "
-#         f"MIN_INTERACTIONS={MIN_INTERACTIONS} | "
-#         f"margin={margin}\n"
-#     )
 
 #     # ======================================================
-#     # PRECOMPUTE POPULATION SPLITS (TRAIN ONLY, CONSISTENT)
-#     # ======================================================
-#     with torch.no_grad():
-#         pop = model.item_pop.detach()
-#         num_items = pop.numel()
 
-#         # -------- Head set (top cfg.head_frac) --------
-#         head_k = max(1, int(cfg.head_frac * num_items))
-#         head_top = torch.topk(pop, head_k).indices
-#         head_mask = torch.zeros(num_items, device=device)
-#         head_mask[head_top] = 1.0
-
-#         # -------- Reachable tail set --------
-#         eligible = pop >= MIN_INTERACTIONS
-#         thr = torch.quantile(pop[eligible].float(), cfg.tail_frac)
-#         tail_idx = torch.where((pop <= thr) & eligible)[0]
-
-#         TAIL_ITEMS = set(tail_idx.tolist())
-#         tail_mask = torch.zeros(num_items, device=device)
-#         tail_mask[tail_idx] = 1.0
-
-#         # Pre-cast bool versions once (Fix 4: avoid re-casting per batch)
-#         tail_mask_bool = tail_mask.bool()
-#         head_mask_bool = head_mask.bool()
-
-#         # -------- Mid pool --------
-#         mid_idx = torch.where((head_mask == 0) & (tail_mask == 0))[0]
-
-#         tail_items_list = tail_idx.tolist()
-#         head_items_list = head_top.tolist()
-#         mid_items_list  = mid_idx.tolist()
-
-#         # -------- Diagnostics --------
-#         val_tail_gt  = sum(1 for (_, gt) in val_pairs  if gt in TAIL_ITEMS)
-#         test_tail_gt = sum(1 for (_, gt) in test_pairs if gt in TAIL_ITEMS)
-
-#         print(f"Reachable tail size : {len(TAIL_ITEMS)}")
-#         print(f"Tail GT in val      : {val_tail_gt}/{len(val_pairs)}")
-#         print(f"Tail GT in test     : {test_tail_gt}/{len(test_pairs)}")
-
-#         p_head = build_pop_sampling_dist(model.item_pop, alpha=0.75)
-#         p_tail = build_invpop_sampling_dist(model.item_pop, alpha=0.2)
-
-#     game_warmup_epochs = cfg.game_warmup_epochs
-
-#     # ======================================================
-#     # PRECOMPUTE VAL MASK INDICES ONCE (Fix 2)
-#     # The Python loop over val users used to run every eval.
-#     # We flatten (row, col) once and slice per batch with a
-#     # cheap masked range select.
-#     # ======================================================
-#     val_users = torch.tensor(
-#         [u for (u, _) in val_pairs], device=device, dtype=torch.long
-#     )
-
-#     _rows, _cols = [], []
-#     for bi, u_idx in enumerate(val_users.tolist()):
-#         rated = user_to_items_train_list.get(u_idx, [])
-#         if rated:
-#             _rows.extend([bi] * len(rated))
-#             _cols.extend(rated)
-#     val_mask_rows = torch.tensor(_rows, device=device, dtype=torch.long)
-#     val_mask_cols = torch.tensor(_cols, device=device, dtype=torch.long)
 
 #     # ------------------------------------------------------
-#     # Hoist cfg lookups used in the hot path (Fix 4)
-#     # ------------------------------------------------------
-#     tau_proxy_local      = cfg.tau_proxy
-#     head_target_local    = cfg.head_target
-#     entropy_target_local = cfg.entropy_target
-#     proxy_scale_tail     = cfg.proxy_scale_tail
-#     proxy_scale_head     = cfg.proxy_scale_head
-#     proxy_scale_plat     = cfg.proxy_scale_plat
-#     use_global_exposure  = cfg.use_global_exposure
-#     global_expo_coeff    = cfg.global_expo_coeff
-#     num_tail_cand        = cfg.num_tail_cand
 
 #     # ======================================================
-#     # TRAINING LOOP
-#     # ======================================================
-#     for epoch in range(1, cfg.epochs + 1):
-#         model.train()
-#         total_loss = 0.0
-#         batch_count = 0
-
-#         for batch_users, batch_pos, batch_neg in get_batch(
-#             user_list,
-#             batch_size=cfg.batch_size,
-#             num_neg=100,
-#             p_head=p_head,
-#             p_tail=p_tail,
-#             mix=cfg.head_tail_mix_ratio,
-#         ):
-#             optimizer.zero_grad(set_to_none=True)
-
-#             with torch.cuda.amp.autocast(enabled=use_amp, dtype=torch.float16):
-#                 x_dict = model.get_embeddings()
-
-#                 z_u   = x_dict["user"][batch_users]
-#                 z_pos = x_dict["item"][batch_pos]
-#                 z_neg = x_dict["item"][batch_neg]
-
-#                 # -------------------------
-#                 # Base ranking loss
-#                 # -------------------------
-#                 loss = multi_negative_softmax_loss(
-#                     z_u=z_u,
-#                     z_pos=z_pos,
-#                     z_neg=z_neg,
-#                     tau=0.1,
-#                 )
-
-#                 # Inside the training batch loop, AFTER computing the normal x_dict:
-#                 if cfg.use_simgcl:
-#                     # Two noisy forward passes
-#                     # Get the base embeddings (before propagation)
-#                     base_emb = model.encoder.embedding.weight  # (num_users + num_items, d)
-                    
-#                     # Add noise twice
-#                     emb_view1 = add_noise(base_emb, eps=cfg.simgcl_eps)
-#                     emb_view2 = add_noise(base_emb, eps=cfg.simgcl_eps)
-                    
-#                     # Propagate each through the GCN
-#                     # (You'll need a helper in your model that takes base embeddings and returns x_dict)
-#                     x_dict_view1 = model.encoder.propagate_with_emb(emb_view1)
-#                     x_dict_view2 = model.encoder.propagate_with_emb(emb_view2)
-                    
-#                     z_u1 = x_dict_view1["user"][batch_users]
-#                     z_u2 = x_dict_view2["user"][batch_users]
-#                     z_i1 = x_dict_view1["item"][batch_pos]
-#                     z_i2 = x_dict_view2["item"][batch_pos]
-                    
-#                     cl_loss = simgcl_loss(z_u1, z_u2, z_i1, z_i2, tau_cl=cfg.simgcl_tau_cl)
-#                     loss = loss + cfg.simgcl_lambda * cl_loss
 
 
 #                 # -------------------------
-#                 # LightGCN L2 regularization
-#                 # -------------------------
-#                 if cfg.use_lightgcn:
-#                     emb = model.encoder.embedding.weight
-#                     loss = loss + cfg.l2_reg * (
-#                         emb[batch_users].pow(2).sum()
-#                         + emb[batch_pos + model.encoder.num_users].pow(2).sum()
-#                     )
 
 #                 # ==================================================
-#                 # GLOBAL TOP-K FAIRNESS PROXY
 #                 # ==================================================
 #                 # ==================================================
-#                 # SOFT TAIL EXPOSURE SHARE (aligned with TailExp metric)
 #                 # ==================================================
-#                 if cfg.use_bias_penalty and epoch % fairness_every == 0:
 
-#                     z_u_norm = F.normalize(z_u, dim=-1)  # (B, d)
-
-#                     # Sample catalog (same as before)
-#                     sample_idx = torch.randint(0, num_items, (5000,), device=device)
-#                     z_items_sample = F.normalize(x_dict["item"][sample_idx], dim=-1)
-#                     scores_sampled = z_u_norm @ z_items_sample.t()  # (B, 5k)
-
-#                     # Soft ranking distribution over the sampled catalog
-#                     tau = cfg.tau_proxy  # e.g. 0.1
-#                     p = torch.softmax(scores_sampled / tau, dim=1)  # (B, 5k)
-
-#                     # Soft mass on tail items inside the sample
-#                     sample_tail_mask = tail_mask_bool[sample_idx].float()  # (5k,)
-#                     tail_mass = (p * sample_tail_mask.unsqueeze(0)).sum(dim=1)  # (B,)
-
-#                     # Soft TailExp ≈ mean tail mass
-#                     soft_tail_exp = tail_mass.mean()
-
-#                     # Violation: push soft TailExp up to target
-#                     tail_violation = F.relu(cfg.tail_target - soft_tail_exp)
-
-#                     if cfg.use_game_theory:
-#                         loss = loss + cfg.lam_tail * tail_violation
-#                     else:
-#                         # Static POP: always push soft tail mass (no target ceiling)
-#                         loss = loss - cfg.lam_tail * soft_tail_exp
-
-#                     # ---- Head (optional, keep simple) ----
-#                     if cfg.lam_head > 0:
-#                         sample_head_mask = head_mask_bool[sample_idx].float()
-#                         head_mass = (p * sample_head_mask.unsqueeze(0)).sum(dim=1)
-#                         head_violation = F.relu(head_mass.mean() - cfg.head_target)
-#                         loss = loss + cfg.lam_head * head_violation
-
-#                     # ---- Entropy (optional, keep as you had) ----
-#                     if cfg.lam_plat > 0:
-#                         entropy_proxy = -(p * torch.log(p.clamp(min=1e-12))).sum(dim=1).mean()
-#                         entropy_shortfall = F.relu(cfg.entropy_target - entropy_proxy)
-#                         loss = loss + cfg.lam_plat * entropy_shortfall
-                
-#                 # if cfg.use_bias_penalty and epoch % fairness_every == 0:
-
-#                 #     z_u_norm = F.normalize(z_u, dim=-1)                  # (B, d)
-
-#                 #     # Fix 3: randint (with replacement) instead of randperm.
-#                 #     # A few duplicates among 5k items don't change the proxy.
-#                 #     sample_idx = torch.randint(
-#                 #         0, num_items, (5_000,), device=device
-#                 #     )
-#                 #     z_items_sample = F.normalize(x_dict["item"][sample_idx], dim=-1)
-#                 #     scores_sampled = z_u_norm @ z_items_sample.t()       # (B, 5k)
-
-#                 #     topk_vals, topk_idx_s = torch.topk(
-#                 #         scores_sampled, min(K, scores_sampled.size(1)), dim=1
-#                 #     )
-#                 #     cutoff = topk_vals[:, -1]                            # (B,)
-
-#                 #     # ---- Tail margin constraint ----
-#                 #     sample_tail_mask = tail_mask_bool[sample_idx]
-#                 #     n_tail_in_sample = sample_tail_mask.sum().item()
-
-#                 #     if n_tail_in_sample > 0:
-#                 #         tail_scores_s = scores_sampled[:, sample_tail_mask]
-
-#                 #         m = min(num_tail_cand, tail_scores_s.size(1))
-#                 #         if tail_scores_s.size(1) >= m:
-#                 #             topm = torch.topk(tail_scores_s, m, dim=1).values
-#                 #             weights = F.softmax(topm / tau_tail, dim=1)
-#                 #             s_tail = (weights * topm).sum(dim=1)
-#                 #         else:
-#                 #             s_tail = tail_scores_s.max(dim=1).values
-
-#                 #         tail_violation = F.relu(cutoff + margin - s_tail)
-
-#                 #         # Normalize by the magnitude of the cutoff (removes need for large proxy_scale_tail)
-#                 #         tail_violation = tail_violation / (cutoff.abs().mean() + 1e-4)
-
-#                 #         loss = loss + cfg.lam_tail * proxy_scale_tail * tail_violation.mean()
-
-#                     # ---- Head exposure constraint ----
-#                     # if cfg.lam_head > 0:
-#                     #     sample_head_mask = head_mask[sample_idx]
-#                     #     head_frac_s = sample_head_mask[topk_idx_s].mean(dim=1)
-#                     #     head_violation = F.relu(head_frac_s - head_target_local)
-#                     #     loss = loss + cfg.lam_head * proxy_scale_head * head_violation.mean()
-
-#                     # # ---- Entropy / platform diversity constraint ----
-#                     # if cfg.lam_plat > 0:
-#                     #     p_sampled = torch.softmax(scores_sampled / tau_proxy_local, dim=1)
-#                     #     entropy_proxy = -(p_sampled * torch.log(p_sampled.clamp(min=1e-12))).sum(dim=1).mean()
-#                     #     entropy_shortfall = F.relu(entropy_target_local - entropy_proxy)
-#                     #     loss = loss + cfg.lam_plat * proxy_scale_plat * entropy_shortfall
-#                     # # ---- Global exposure entropy ----
-#                     # if use_global_exposure and epoch > game_warmup_epochs:
-#                     #     p_expo = torch.softmax(scores_sampled / tau_proxy_local, dim=1).mean(dim=0)
-#                     #     p_expo = p_expo / p_expo.sum().clamp(min=1e-12)
-#                     #     expo_entropy = -(p_expo * torch.log(p_expo.clamp(min=1e-12))).sum()
-#                     #     loss = loss - global_expo_coeff * expo_entropy
 
 #                 # ==================================================
-#                 # Semantic paths (contrastive, after warmup)
-#                 # ==================================================
-#                 if cfg.use_paths and epoch > game_warmup_epochs:
-#                     p_u_batch, mask_u = model.compute_user_path_profile_batch(
-#                         batch_users, x_dict
-#                     )
 
-#                     if mask_u.any():
-#                         pos_sim    = (p_u_batch[mask_u] * F.normalize(z_pos[mask_u], dim=-1)).sum(dim=-1)
-#                         z_neg_mean = F.normalize(z_neg[mask_u].mean(dim=1), dim=-1)
-#                         neg_sim    = (p_u_batch[mask_u] * z_neg_mean).sum(dim=-1)
-
-#                         path_loss = F.relu(cfg.path_margin - (pos_sim - neg_sim)).mean()
-#                         loss = loss + cfg.path_coeff * model.path_weight * path_loss
-
-#             # ---- AMP backward / step ----
-#             scaler.scale(loss).backward()
-#             scaler.unscale_(optimizer)
-#             torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
-#             scaler.step(optimizer)
-#             scaler.update()
-
-#             total_loss  += loss.item()
-#             batch_count += 1
-
-#         print(f"Epoch {epoch:3d} | Train Loss = {total_loss / max(1, batch_count):.4f}")
-#         # track every eval, select at the end
 
 #         # ==================================================
-#         # VALIDATION + DUAL UPDATE
-#         # ==================================================
-#         if epoch % eval_every == 0:
-#             model.eval()
-#             with torch.no_grad():
 
-#                 # ---- Standard ranking metrics ----
-#                 val_res  = evaluate_model(val_pairs, user_to_items_train, k=K, mode="candidate")
-#                 val_ndcg = val_res["NDCG@K"]
 
-#                 # ---- Exposure shares ----
-#                 exposure    = item_exposure_vector(model, val_pairs, user_to_items_train, k=K)
-#                 total_expo  = exposure.sum().clamp(min=1e-8)
-#                 head_share  = (exposure * head_mask).sum() / total_expo
-#                 tail_share  = (exposure * tail_mask).sum() / total_expo
-#                 entropy_expo = exposure_entropy(exposure)
-
-#                 # ---- Proxy entropy (batched) ----
-#                 x_dict_val     = model.get_embeddings()
-#                 z_items_norm   = F.normalize(x_dict_val["item"], dim=-1)
-#                 val_batch_size = 512
-
-#                 entropy_proxy_list = []
-#                 for i in range(0, len(val_users), val_batch_size):
-#                     batch_u       = val_users[i: i + val_batch_size]
-#                     z_u_val_batch = F.normalize(x_dict_val["user"][batch_u], dim=-1)
-#                     scores_val_b  = z_u_val_batch @ z_items_norm.t()
-
-#                     # Vectorised mask using precomputed (rows, cols) (Fix 2)
-#                     bsz = batch_u.size(0)
-#                     sel = (val_mask_rows >= i) & (val_mask_rows < i + bsz)
-#                     if sel.any():
-#                         rows_local = val_mask_rows[sel] - i
-#                         cols_local = val_mask_cols[sel]
-#                         scores_val_b[rows_local, cols_local] = -1e9
-
-#                     p_val_b = torch.softmax(scores_val_b / tau_proxy_local, dim=1)
-#                     entropy_proxy_list.append(
-#                         -(p_val_b * torch.log(p_val_b.clamp(min=1e-12))).sum(dim=1)
-#                     )
-
-#                 entropy_proxy_val = torch.cat(entropy_proxy_list).mean()
-#                 # # ==================================================
-#                 # # PROXY VALIDATION: V_tail and V_head on val users
-#                 # # (mirrors training proxies in Eqs. 9 and 11)
 #                 # # ==================================================
 
-#                 # # Top-K cutoff for each val user
-#                 # topk_vals_val, topk_idx_val = torch.topk(scores_val, K, dim=1)
-#                 # cutoff_val = topk_vals_val[:, -1]   # (|val|,)
-
-#                 # # ---- V_tail (Eq. 9) ----
-#                 # if tail_idx.numel() > 0:
-#                 #     tail_scores_val = scores_val[:, tail_idx]   # (|val|, |T|)
-
-#                 #     if tail_scores_val.size(1) >= cfg.num_tail_cand:
-#                 #         topm_vals_val = torch.topk(
-#                 #             tail_scores_val, cfg.num_tail_cand, dim=1
-#                 #         ).values
-#                 #         s_tail_val = tau_tail * torch.logsumexp(
-#                 #             topm_vals_val / tau_tail, dim=1
-#                 #         )
-#                 #     else:
-#                 #         s_tail_val = tail_scores_val.max(dim=1).values
-
-#                 #     v_tail_proxy = F.relu(cutoff_val + margin - s_tail_val).mean().item()
-#                 # else:
-#                 #     v_tail_proxy = 0.0
-
-#                 # # ---- V_head (Eq. 11) ----
-#                 # head_frac_val = head_mask[topk_idx_val].mean(dim=1)
-#                 # v_head_proxy = F.relu(head_frac_val - cfg.head_target).mean().item()
-
-#                 # # ---- log everything for proxy-vs-metric correlation ----
-#                 # print(
-#                 #     f"PROXY_LOG | epoch={epoch} "
-#                 #     f"V_tail={v_tail_proxy:.6f} TailExp={tail_share.item():.6f} "
-#                 #     f"V_head={v_head_proxy:.6f} HeadExp={head_share.item():.6f} "
-#                 #     f"EntProxy={entropy_proxy_val.item():.6f} EntExpo={entropy_expo.item():.6f}"
-#                 # )
-
-#                 # ---- Constraint violations (signed) ----
-#                 v_head = head_share.item()       - cfg.head_target
-#                 v_tail = cfg.tail_target         - tail_share.item()
-#                 v_plat = cfg.entropy_target      - entropy_proxy_val.item()
-
-#                 print(
-#                     f"  NDCG={val_ndcg:.4f} | "
-#                     f"Head={head_share:.3f} | "
-#                     f"Tail={tail_share:.3f} | "
-#                     f"EntProxy={entropy_proxy_val:.3f} | "
-#                     f"EntExpo={entropy_expo:.3f}"
-#                 )
-#                 print(f"  soft_tail_exp={soft_tail_exp:.4f} | hard_TailExp={tail_share:.4f} | target={cfg.tail_target}")
-            
-            
-#             # ---- Dual updates after warmup ----
-#             if cfg.use_game_theory and epoch > game_warmup_epochs:
-#                 cfg.lam_tail = damped_dual_update(
-#                     cfg.lam_tail, v_tail, cfg.eta_tail, cfg.lam_max_tail, cfg.dual_damping
-#                 )
-#                 cfg.lam_head = damped_dual_update(
-#                     cfg.lam_head, v_head, cfg.eta_head, cfg.lam_max_head, cfg.dual_damping
-#                 )
-#                 cfg.lam_plat = damped_dual_update(
-#                     cfg.lam_plat, v_plat, cfg.eta_plat, cfg.lam_max_plat, cfg.dual_damping
-#                 )
-#                 print(
-#                     f"  λ_head={cfg.lam_head:.3f} | "
-#                     f"λ_tail={cfg.lam_tail:.3f} | "
-#                     f"λ_plat={cfg.lam_plat:.3f}"
-#                 )
-
-#             # ---- Early stopping ----
-#             if val_ndcg > best_ndcg + min_delta:
-#                 best_ndcg  = val_ndcg
-#                 bad_epochs = 0
-#                 os.makedirs(os.path.dirname(save_path), exist_ok=True)
-#                 torch.save(model.state_dict(), save_path)
-#                 print(f"  Saved best model (NDCG={best_ndcg:.4f})")
-#             else:
-#                 bad_epochs += 1
-#                 print(f"  No improvement ({bad_epochs}/{patience})")
-
-#             if bad_epochs >= patience:
-#                 print("Early stopping triggered.")
-#                 break
-
-#     print(f"\nTraining finished | Best NDCG@{K} = {best_ndcg:.4f}")
-#     return best_ndcg
-
-
-# In[322]:
 
 def build_eval_neg_cache(
     pairs,
@@ -2151,31 +1409,18 @@ def build_eval_neg_cache(
     return neg_cache
 
 """
-Drop-in replacement for the candidate-mode NDCG bottleneck.
+Vectorised candidate-mode NDCG evaluation.
 
-Changes from the previous version:
-  1. Negative-candidate tensors are built ONCE (per pairs list), not
-     re-looked-up from the Python dict inside every eval call.
-  2. Coverage tracking uses a vectorized gather instead of a per-user
-     Python loop with repeated .tolist() sync calls -- this was the
-     remaining ~30s bottleneck.
-  3. All per-batch results are accumulated as pre-allocated tensors and
-     only synced to CPU/Python ONCE at the very end (.item()/.mean()),
-     not once per batch.
+Negative-candidate tensors are built once per pairs list
+(build_eval_tensors), coverage is tracked with a vectorised gather, and
+per-batch results stay on the device until a single sync at the end.
 
 Usage:
-    # ---- ONCE, right after building val_neg_cache / before training loop ----
     val_users_t, val_gts_t, val_negs_t = build_eval_tensors(val_pairs, val_neg_cache)
-
-    # ---- every eval step ----
     x_dict = model.get_embeddings()
     val_res = evaluate_model_candidate_fast(
         val_users_t, val_gts_t, val_negs_t, x_dict, k=K, batch_size=4096
     )
-    val_ndcg = val_res["NDCG@K"]
-
-Do the same for test_pairs/test_neg_cache if you ever run candidate-mode
-eval on the test set (not just full-ranking mode).
 """
 
 def build_eval_tensors(pairs, neg_cache):
@@ -2289,479 +1534,6 @@ def simgcl_loss(z_u1, z_u2, z_i1, z_i2, tau_cl=0.2):
     loss_u = F.cross_entropy(z_u1 @ z_u2.t() / tau_cl, labels)
     loss_i = F.cross_entropy(z_i1 @ z_i2.t() / tau_cl, labels)
     return loss_u + loss_i
-    
-def train_model(
-    model,
-    cfg,
-    save_path="models/graph_game_rec_model.pth",
-    eval_every=20,
-    patience=None,
-    min_delta=5e-4,
-    K=10,
-    MIN_INTERACTIONS=5,
-    margin=None,
-    tau_tail=0.10,
-    fairness_every=2,
-):
-    if patience is None:
-        patience = cfg.early_stop_patience
-    if margin is None:
-        margin = cfg.margin_train
-
-    optimizer = torch.optim.Adam(
-        model.parameters(),
-        lr=cfg.lr,
-        weight_decay=cfg.weight_decay
-    )
-
-    # ------------------------------------------------------
-    # AMP setup (Fix 1)
-    # ------------------------------------------------------
-    use_amp = (device.type == "cuda")
-    scaler  = torch.cuda.amp.GradScaler(enabled=use_amp)
-
-    # ------------------------------------------------------
-    # torch.compile (Fix 5) — speeds up model.get_embeddings.
-    # If you hit compile errors, comment this block out.
-    # ------------------------------------------------------
-    # try:
-    #     model.get_embeddings = torch.compile(
-    #         model.get_embeddings, mode="reduce-overhead", dynamic=False
-    #     )
-    # except Exception as e:
-    #     print(f"torch.compile skipped: {e}")
-
-    user_list = list(user_to_items_train.keys())
-
-    best_ndcg = -float("inf")
-    bad_epochs = 0
-
-    print(
-        f"\nTraining {cfg.epochs} epochs | "
-        f"GT={cfg.use_game_theory} | "
-        f"BiasPenalty={cfg.use_bias_penalty} | "
-        f"Paths={cfg.use_paths} | "
-        f"MIN_INTERACTIONS={MIN_INTERACTIONS} | "
-        f"margin={margin}\n"
-    )
-
-    # ======================================================
-    # PRECOMPUTE POPULATION SPLITS (TRAIN ONLY, CONSISTENT)
-    # ======================================================
-    with torch.no_grad():
-        pop = model.item_pop.detach()
-        num_items = pop.numel()
-
-        # -------- Head set (top cfg.head_frac) --------
-        head_k = max(1, int(cfg.head_frac * num_items))
-        head_top = torch.topk(pop, head_k).indices
-        head_mask = torch.zeros(num_items, device=device)
-        head_mask[head_top] = 1.0
-
-        # -------- Reachable tail set --------
-        eligible = pop >= MIN_INTERACTIONS
-        thr = torch.quantile(pop[eligible].float(), cfg.tail_frac)
-        tail_idx = torch.where((pop <= thr) & eligible)[0]
-
-        TAIL_ITEMS = set(tail_idx.tolist())
-        tail_mask = torch.zeros(num_items, device=device)
-        tail_mask[tail_idx] = 1.0
-
-        # Pre-cast bool versions once (Fix 4: avoid re-casting per batch)
-        tail_mask_bool = tail_mask.bool()
-        head_mask_bool = head_mask.bool()
-
-        # -------- Mid pool --------
-        mid_idx = torch.where((head_mask == 0) & (tail_mask == 0))[0]
-
-        tail_items_list = tail_idx.tolist()
-        head_items_list = head_top.tolist()
-        mid_items_list  = mid_idx.tolist()
-
-        # -------- Diagnostics --------
-        val_tail_gt  = sum(1 for (_, gt) in val_pairs  if gt in TAIL_ITEMS)
-        test_tail_gt = sum(1 for (_, gt) in test_pairs if gt in TAIL_ITEMS)
-
-        print(f"Reachable tail size : {len(TAIL_ITEMS)}")
-        print(f"Tail GT in val      : {val_tail_gt}/{len(val_pairs)}")
-        print(f"Tail GT in test     : {test_tail_gt}/{len(test_pairs)}")
-
-        p_head = build_pop_sampling_dist(model.item_pop, alpha=0.75)
-        p_tail = build_invpop_sampling_dist(model.item_pop, alpha=0.2)
-
-    game_warmup_epochs = cfg.game_warmup_epochs
-
-    # ======================================================
-    # PRECOMPUTE VAL MASK INDICES ONCE (Fix 2)
-    # The Python loop over val users used to run every eval.
-    # We flatten (row, col) once and slice per batch with a
-    # cheap masked range select.
-    # ======================================================
-    val_users = torch.tensor(
-        [u for (u, _) in val_pairs], device=device, dtype=torch.long
-    )
-
-    _rows, _cols = [], []
-    for bi, u_idx in enumerate(val_users.tolist()):
-        rated = user_to_items_train_list.get(u_idx, [])
-        if rated:
-            _rows.extend([bi] * len(rated))
-            _cols.extend(rated)
-    val_mask_rows = torch.tensor(_rows, device=device, dtype=torch.long)
-    val_mask_cols = torch.tensor(_cols, device=device, dtype=torch.long)
-
-    # ------------------------------------------------------
-    # Hoist cfg lookups used in the hot path (Fix 4)
-    # ------------------------------------------------------
-    tau_proxy_local      = cfg.tau_proxy
-    head_target_local    = cfg.head_target
-    entropy_target_local = cfg.entropy_target
-    proxy_scale_tail     = cfg.proxy_scale_tail
-    proxy_scale_head     = cfg.proxy_scale_head
-    proxy_scale_plat     = cfg.proxy_scale_plat
-    use_global_exposure  = cfg.use_global_exposure
-    global_expo_coeff    = cfg.global_expo_coeff
-    num_tail_cand        = cfg.num_tail_cand
-
-    history = []
-    val_neg_cache = build_eval_neg_cache(
-        val_pairs,
-        user_to_items_train,
-        num_items,
-        num_neg=100,
-        seed=42,
-    )
-    val_users_t, val_gts_t, val_negs_t = build_eval_tensors(val_pairs, val_neg_cache)
-    val_users_t, val_gts_t, val_negs_t = to_device(val_users_t, val_gts_t, val_negs_t, device)
-
-    # ======================================================
-    # TRAINING LOOP
-    # ======================================================
-    for epoch in range(1, cfg.epochs + 1):
-        model.train()
-        total_loss = 0.0
-        batch_count = 0
-
-        for batch_users, batch_pos, batch_neg in get_batch(
-            user_list,
-            batch_size=cfg.batch_size,
-            num_neg=100,
-            p_head=p_head,
-            p_tail=p_tail,
-            mix=cfg.head_tail_mix_ratio,
-        ):
-            optimizer.zero_grad(set_to_none=True)
-
-            with torch.cuda.amp.autocast(enabled=use_amp, dtype=torch.float16):
-                x_dict = model.get_embeddings()
-
-                z_u   = x_dict["user"][batch_users]
-                z_pos = x_dict["item"][batch_pos]
-                z_neg = x_dict["item"][batch_neg]
-
-                # -------------------------
-                # Base ranking loss
-                # -------------------------
-                loss = multi_negative_softmax_loss(
-                    z_u=z_u,
-                    z_pos=z_pos,
-                    z_neg=z_neg,
-                    tau=0.1,
-                )
-
-                # Inside the training batch loop, AFTER computing the normal x_dict:
-                if cfg.use_simgcl:
-                    base_emb = model.encoder.embedding.weight
-                    emb_view1 = add_noise(base_emb, eps=cfg.simgcl_eps)
-                    emb_view2 = add_noise(base_emb, eps=cfg.simgcl_eps)
-                
-                    x1 = model.encoder.propagate_with_emb(emb_view1)
-                    x2 = model.encoder.propagate_with_emb(emb_view2)
-                
-                    cl_loss = simgcl_loss(
-                        x1["user"][batch_users], x2["user"][batch_users],
-                        x1["item"][batch_pos],   x2["item"][batch_pos],
-                        tau_cl=cfg.simgcl_tau_cl,
-                    )
-                    loss = loss + cfg.simgcl_lambda * cl_loss
-
-
-                # -------------------------
-                # LightGCN L2 regularization
-                # -------------------------
-                if cfg.use_lightgcn:
-                    emb = model.encoder.embedding.weight
-                    loss = loss + cfg.l2_reg * (
-                        emb[batch_users].pow(2).sum()
-                        + emb[batch_pos + model.encoder.num_users].pow(2).sum()
-                    )
-
-                # ==================================================
-                # GLOBAL TOP-K FAIRNESS PROXY
-                # ==================================================
-                # ==================================================
-                # SOFT TAIL EXPOSURE SHARE (aligned with TailExp metric)
-                # ==================================================
-                if cfg.use_bias_penalty and epoch % fairness_every == 0:
-
-                    z_u_norm = F.normalize(z_u, dim=-1)  # (B, d)
-
-                    # Sample catalog (same as before)
-                    sample_idx = torch.randint(0, num_items, (5000,), device=device)
-                    z_items_sample = F.normalize(x_dict["item"][sample_idx], dim=-1)
-                    scores_sampled = z_u_norm @ z_items_sample.t()  # (B, 5k)
-
-                    # Soft ranking distribution over the sampled catalog
-                    tau = cfg.tau_proxy  # e.g. 0.1
-                    p = torch.softmax(scores_sampled / tau, dim=1)  # (B, 5k)
-
-                    # Soft mass on tail items inside the sample
-                    sample_tail_mask = tail_mask_bool[sample_idx].float()  # (5k,)
-                    tail_mass = (p * sample_tail_mask.unsqueeze(0)).sum(dim=1)  # (B,)
-
-                    # Soft TailExp ≈ mean tail mass
-                    soft_tail_exp = tail_mass.mean()
-
-                    if epoch % 20 == 0 and batch_count == 0:  # once per eval-aligned epoch
-                        print(f"  [proxy] soft_tail_exp={soft_tail_exp.item():.4f} | target={cfg.tail_target} | lam_tail={cfg.lam_tail:.4f}")
-
-                    # Violation: push soft TailExp up to target
-                    tail_violation = F.relu(cfg.tail_target - soft_tail_exp)
-
-                    if cfg.use_game_theory:
-                        loss = loss + cfg.lam_tail * tail_violation
-                    else:
-                        # Static POP: always push soft tail mass (no target ceiling)
-                        loss = loss - cfg.lam_tail * soft_tail_exp
-
-                    # ---- Head (optional, keep simple) ----
-                    if cfg.lam_head > 0:
-                        sample_head_mask = head_mask_bool[sample_idx].float()
-                        head_mass = (p * sample_head_mask.unsqueeze(0)).sum(dim=1)
-                        head_violation = F.relu(head_mass.mean() - cfg.head_target)
-                        loss = loss + cfg.lam_head * head_violation
-
-                    # In train_model, replace the entropy primal block:
-                    if cfg.lam_plat > 0:
-                        p_val_batch = torch.softmax(scores_val_b / tau_proxy_local, dim=1).float()
-                        p_bar = p_val_batch.mean(dim=0)  # aggregate, not per-user mean
-                        p_bar = p_bar / p_bar.sum().clamp(min=1e-12)
-                        H_soft = -(p_bar * torch.log(p_bar.clamp(min=1e-12))).sum()
-                        H_soft_norm = H_soft / log_N  # now in [0,1]
-                        ent_shortfall = F.relu(cfg.entropy_target_frac - H_soft_norm)
-                        loss = loss + cfg.lam_plat * ent_shortfall
-                
-                # ==================================================
-                # Semantic paths (contrastive, after warmup)
-                # ==================================================
-                if cfg.use_paths and epoch > game_warmup_epochs:
-                    p_u_batch, mask_u = model.compute_user_path_profile_batch(
-                        batch_users, x_dict
-                    )
-
-                    if mask_u.any():
-                        pos_sim    = (p_u_batch[mask_u] * F.normalize(z_pos[mask_u], dim=-1)).sum(dim=-1)
-                        z_neg_mean = F.normalize(z_neg[mask_u].mean(dim=1), dim=-1)
-                        neg_sim    = (p_u_batch[mask_u] * z_neg_mean).sum(dim=-1)
-
-                        path_loss = F.relu(cfg.path_margin - (pos_sim - neg_sim)).mean()
-                        loss = loss + cfg.path_coeff * model.path_weight * path_loss
-
-            # ---- AMP backward / step ----
-            scaler.scale(loss).backward()
-            scaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
-            scaler.step(optimizer)
-            scaler.update()
-
-            total_loss  += loss.item()
-            batch_count += 1
-
-        print(f"Epoch {epoch:3d} | Train Loss = {total_loss / max(1, batch_count):.4f}")
-        
-        import time
-        # ==================================================
-        # VALIDATION + DUAL UPDATE
-        # ==================================================
-        if epoch % eval_every == 0:
-            model.eval()
-            with torch.no_grad():
-
-                # ---- Standard ranking metrics ----
-                if torch.cuda.is_available():
-                    torch.cuda.synchronize();
-                t0 = time.perf_counter()
-
-                x_dict_val = model.get_embeddings()
-
-                val_res = evaluate_model_candidate_fast(
-                            val_users_t, val_gts_t, val_negs_t, x_dict_val, k=K, batch_size=4096, track_coverage=True
-                        )
-                # val_res  = evaluate_model(val_pairs, user_to_items_train, k=K, mode="candidate",neg_cache=val_neg_cache)
-                val_ndcg = val_res["NDCG@K"]
-                if torch.cuda.is_available():
-                    torch.cuda.synchronize();
-                print(f"NDCG eval: {(time.perf_counter()-t0)*1000:.2f}ms")
-
-                # ---- Exposure shares ----
-                t0 = time.time()
-                exposure    = item_exposure_vector(model, val_pairs, user_to_items_train, k=K)
-                print(f"Exposure:  {time.time()-t0:.1f}s")
-                total_expo  = exposure.sum().clamp(min=1e-8)
-                head_share  = (exposure * head_mask).sum() / total_expo
-                tail_share  = (exposure * tail_mask).sum() / total_expo
-                entropy_expo = exposure_entropy(exposure)
-
-                # ---- Proxy entropy (batched) ----
-                t0 = time.time()
-                
-                x_dict_val     = model.get_embeddings()
-                z_items_norm   = F.normalize(x_dict_val["item"], dim=-1)
-                val_batch_size = 512
-
-                entropy_proxy_list = []
-                soft_tail_list = []
-                for i in range(0, len(val_users), val_batch_size):
-                    batch_u       = val_users[i: i + val_batch_size]
-                    z_u_val_batch = F.normalize(x_dict_val["user"][batch_u], dim=-1)
-                    scores_val_b  = z_u_val_batch @ z_items_norm.t()
-
-                    # Vectorised mask using precomputed (rows, cols) (Fix 2)
-                    bsz = batch_u.size(0)
-                    sel = (val_mask_rows >= i) & (val_mask_rows < i + bsz)
-                    if sel.any():
-                        rows_local = val_mask_rows[sel] - i
-                        cols_local = val_mask_cols[sel]
-                        scores_val_b[rows_local, cols_local] = -1e9
-
-                    p_val_b = torch.softmax(scores_val_b / tau_proxy_local, dim=1)
-                    entropy_proxy_list.append(
-                        -(p_val_b * torch.log(p_val_b.clamp(min=1e-12))).sum(dim=1)
-                    )
-                    soft_tail_list.append((p_val_b * tail_mask).sum(dim=1))
-                
-                entropy_proxy_val = torch.cat(entropy_proxy_list).mean()
-                print(f"Entropy:   {time.time()-t0:.1f}s")
-                soft_tail_val = torch.cat(soft_tail_list).mean()
-
-                # ---- Constraint violations (signed) ----
-                v_head = head_share.item()       - cfg.head_target
-                v_tail = cfg.tail_target         - tail_share.item()
-                v_plat = cfg.entropy_target      - entropy_proxy_val.item()
-
-                print(
-                    f"  NDCG={val_ndcg:.4f} | "
-                    f"Head={head_share:.3f} | "
-                    f"Tail={tail_share:.3f} | "
-                    f"EntProxy={entropy_proxy_val:.3f} | "
-                    f"EntExpo={entropy_expo:.3f}"
-                )
-                # print(f"  soft_tail_exp={soft_tail_exp:.4f} | hard_TailExp={tail_share:.4f} | target={cfg.tail_target}")
-
-            # ---- CHANGE 1: history logging moved here ----
-            history.append({
-                "epoch": int(epoch),
-                "ndcg": float(val_ndcg),
-                "precision": float(val_res.get("Precision@K", float("nan"))),
-                "recall": float(val_res.get("Recall@K", float("nan"))),
-                "avg_rank": float(val_res.get("AvgRank", float("nan"))),
-                "coverage": float(val_res.get("Coverage", float("nan"))),
-                "gini": float(exposure_gini(exposure)),
-                "tail": float(tail_share),
-                "head": float(head_share),
-                "ent": float(entropy_expo),
-                "ent_proxy": float(entropy_proxy_val),
-                "soft_tail": float(soft_tail_val),
-                "v_tail_hard": float(v_tail),
-                "v_tail_soft": float(max(cfg.tail_target - float(soft_tail_val), 0.0)),
-                "v_head": float(v_head),
-                "v_plat": float(v_plat),
-                "lam_tail": float(cfg.lam_tail),
-                "lam_head": float(cfg.lam_head),
-                "lam_plat": float(cfg.lam_plat),
-                "train_loss": float(total_loss / max(1, batch_count)),
-                "tail_target": float(cfg.tail_target),
-                "entropy_target": float(cfg.entropy_target),
-                "path": f"{save_path}.ep{epoch}",
-            })
-
-            os.makedirs(os.path.dirname(save_path), exist_ok=True)
-            torch.save(model.state_dict(), history[-1]["path"])
-
-            # ---- Dual updates after warmup ----
-            if cfg.use_game_theory and epoch > game_warmup_epochs:
-                cfg.lam_tail = damped_dual_update(
-                    cfg.lam_tail, v_tail, cfg.eta_tail, cfg.lam_max_tail, cfg.dual_damping
-                )
-                cfg.lam_head = damped_dual_update(
-                    cfg.lam_head, v_head, cfg.eta_head, cfg.lam_max_head, cfg.dual_damping
-                )
-                cfg.lam_plat = damped_dual_update(
-                    cfg.lam_plat, v_plat, cfg.eta_plat, cfg.lam_max_plat, cfg.dual_damping
-                )
-                print(
-                    f"  λ_head={cfg.lam_head:.3f} | "
-                    f"λ_tail={cfg.lam_tail:.3f} | "
-                    f"λ_plat={cfg.lam_plat:.3f}"
-                )
-
-            # ---- Early stopping ----
-            # ---- CHANGE 3: torch.save removed, selection happens after loop ----
-            if val_ndcg > best_ndcg + min_delta:
-                best_ndcg  = val_ndcg
-                bad_epochs = 0
-                print(f"  New best NDCG={best_ndcg:.4f}")
-            else:
-                bad_epochs += 1
-                print(f"  No improvement ({bad_epochs}/{patience})")
-
-            if bad_epochs >= patience:
-                print("Early stopping triggered.")
-                break
-
-    # ======================================================
-    # CHANGE 2: checkpoint selection
-    # ======================================================
-
-    RETENTION_TOL_FRAC = 0.10   # keep this wide during the pilot -- you don't know
-                                 # the right reporting tol yet, so retain generously
-    REPORTING_TOL_FRAC = cfg.reporting_tol_frac   # a reasonable starting guess for Ml100k; will adjust
-                                 # after the sensitivity check, no retraining needed
-    
-    best_seen = max(h["ndcg"] for h in history)
-
-    # ---- selection for reporting ----
-    report_tol = REPORTING_TOL_FRAC * best_seen
-    report_band = [h for h in history if h["ndcg"] >= best_seen - report_tol]
-    argmax_h = max(history, key=lambda h: h["ndcg"])
-    pick = max(report_band, key=lambda h: h["tail"])
-    if pick["tail"] - argmax_h["tail"] < 0.01:
-        pick = argmax_h
-    
-    shutil.copyfile(pick["path"], save_path)
-    
-    # ---- NO wide retention anymore -- delete EVERYTHING except the pick ----
-    removed = 0
-    for h in history:
-        if h["path"] != pick["path"] and os.path.exists(h["path"]):
-            os.remove(h["path"])
-            removed += 1
-    
-    print(f"  Checkpoint cleanup: removed {removed} intermediate epochs, kept only {save_path}")
-    print(f"\nTraining finished | Best NDCG@{K} = {best_ndcg:.4f}")
-    return {
-        "best_val_ndcg":  pick["ndcg"],
-        "selected_epoch": pick["epoch"],
-        "selected_tail":  pick["tail"],
-        "argmax_ndcg":    argmax_h["ndcg"],
-        "argmax_epoch":   argmax_h["epoch"],
-        "argmax_tail":    argmax_h["tail"],
-        "ndcg_tol":       REPORTING_TOL_FRAC,   # fix the logging bug from before too
-        "history":        history,
-    }
-
-# In[324]:
-
 
 def recommend_topk(user, k, x_dict=None):
     model.eval()
@@ -2774,9 +1546,6 @@ def recommend_topk(user, k, x_dict=None):
 
         vals, idx = torch.topk(scores, k)
         return idx.tolist(), vals.tolist()
-
-
-# In[325]:
 
 
 def tail_pop_rerank(scores, pop, tail_items, k=10, alpha=0.15, beta=0.25):
@@ -2797,9 +1566,6 @@ def tail_pop_rerank(scores, pop, tail_items, k=10, alpha=0.15, beta=0.25):
     return topk
 
 
-# In[326]:
-
-
 @torch.no_grad()
 def recommend_topk_rerank(user, k, tail_items, alpha=0.15, beta=0.25, x_dict=None):
     model.eval()
@@ -2811,9 +1577,6 @@ def recommend_topk_rerank(user, k, tail_items, alpha=0.15, beta=0.25, x_dict=Non
 
     topk = tail_pop_rerank(scores, model.item_pop, tail_items, k=k, alpha=alpha, beta=beta)
     return topk.tolist()
-
-
-# In[327]:
 
 
 @torch.no_grad()
@@ -2917,15 +1680,6 @@ def evaluate_model(
     return results
 
 
-# In[328]:
-
-
-graph.edge_index_dict.keys()
-
-
-# In[329]:
-
-
 def reset_for_seed(seed):
     # ------------------
     # RNG
@@ -2936,9 +1690,6 @@ def reset_for_seed(seed):
     torch.cuda.manual_seed_all(seed)
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
-
-
-# In[330]:
 
 
 import copy
@@ -2990,11 +1741,8 @@ def set_experiment_mode(cfg_base, mode):
     return cfg
 
 
-# In[331]:
-
-
 def build_fixed_tail(model, tail_frac=0.20, min_inter=5):
-    pop = model.item_pop.detach().cpu()  # ← use model's own pop, not recomputed
+    pop = model.item_pop.detach().cpu()  # use the model's own popularity vector
     
     eligible = pop >= min_inter
     thr = torch.quantile(pop[eligible].float(), tail_frac)
@@ -3002,10 +1750,7 @@ def build_fixed_tail(model, tail_frac=0.20, min_inter=5):
     return set(tail_idx.tolist())
 
 
-# In[332]:
-
-
-seeds = [42, 43, 44]#, 45, 46]#, 47, 48, 49, 50, 51]
+seeds = [42, 43, 44]
 
 def run_multi_seed_experiment(
     seeds=seeds,
@@ -3020,7 +1765,7 @@ def run_multi_seed_experiment(
         print(f"Seed {seed} | {tag}")
         print("==============================")
 
-        # 1️⃣ EXPERIMENT MODE
+        # 1. EXPERIMENT MODE
         cfg = Config()
         cfg = set_experiment_mode(cfg_base=cfg, mode=tag)
 
@@ -3030,14 +1775,14 @@ def run_multi_seed_experiment(
         print("use_global_exposure:", cfg.use_global_exposure)
         print("lam_tail:", cfg.lam_tail)
 
-        # 2️⃣ HARD RESET
+        # 2. HARD RESET
         reset_for_seed(seed)
 
-        # 3️⃣ NEW MODEL
+        # 3. Build model
         model = GraphGameRec(train_graph=train_graph, cfg=cfg).to(device)
         globals()["model"] = model
 
-        # 4️⃣ TRAIN
+        # 4. TRAIN
         best_ndcg = train_model(
             model=model,
             cfg=cfg,
@@ -3046,7 +1791,7 @@ def run_multi_seed_experiment(
             K=K
         )
 
-        # 5️⃣ LOAD BEST
+        # 5. LOAD BEST
         model.load_state_dict(
             torch.load(
                 f"models/model_{tag}_seed{seed}.pth",
@@ -3059,7 +1804,7 @@ def run_multi_seed_experiment(
         print(f"Tail GT in test: {sum(1 for (_, gt) in test_pairs if gt in TAIL_ITEMS)}")
 
         # ==================================================
-        # 7️⃣ TEST METRICS
+        # 7. TEST METRICS
         # ==================================================
         test_res = evaluate_model(
             test_pairs,
@@ -3098,9 +1843,6 @@ def run_multi_seed_experiment(
         results.append(test_res)
 
     return results
-
-
-# In[333]:
 
 
 def summarize(results, title):
@@ -3172,7 +1914,7 @@ def compare_to_baseline(baseline_results, game_results,
             pct_str = "N/A"
         else:
             # format as ±xx.x%
-            pct_str = f"{pct:+.1%}"  # e.g. "+12.3%" [web:6]
+            pct_str = f"{pct:+.1%}"  # e.g. "+12.3%"
 
         print(
             f"{k:20s} "
@@ -3182,22 +1924,12 @@ def compare_to_baseline(baseline_results, game_results,
             f"{label:>8s}"
         )
 
-# summarize(baseline_results, "BASELINE")
-
-# summarize(game_results, "GAME")
-
-
-# In[334]:
-
 
 higher_is_better = {
     "Precision@K", "Recall@K", "NDCG@K", "Coverage",
     "TailRecall@10", "TailExposure@10", "ExposureEntropy",
     "ILD@10"
 }
-
-
-# In[335]:
 
 
 def load_baseline_results(seeds=[42, 43, 44, 45, 46], tag="baseline", K=10):
@@ -3238,52 +1970,6 @@ def load_baseline_results(seeds=[42, 43, 44, 45, 46], tag="baseline", K=10):
     return results
 
 
-
-# In[336]:
-
-
-# if __name__ == "__main__":
-#     baseline_results = run_multi_seed_experiment(tag="baseline")
-#     # baseline_results = load_baseline_results()
-#     game_results = run_multi_seed_experiment(tag="game")
-#     summarize(baseline_results, "BASELINE")
-#     summarize(game_results, "GAME")
-#     compare_to_baseline(baseline_results, game_results, higher_is_better=higher_is_better)
-
-
-# In[ ]:
-
-
-
-
-
-# In[ ]:
-
-
-
-
-
-# In[ ]:
-
-
-
-
-
-# In[ ]:
-
-
-
-
-
-# In[ ]:
-
-
-
-
-
-# In[337]:
-
-
 """
 Pareto Harness — LightGCN, journal-grade grid.
 
@@ -3295,7 +1981,7 @@ Scope:
   - Analysis: aggregation, Pareto front, hypervolume w/ bootstrap CI, dominance
   - Outputs: JSON per run, aggregated CSVs, 5 publication-ready plots, summary JSON
 
-Assumes the following symbols are already defined in the notebook/module scope:
+Uses the following module-level symbols:
   Config, GraphGameRec, train_model, evaluate_model,
   item_exposure_vector, exposure_entropy, exposure_gini,
   tail_recall_at_k, train_graph, test_pairs, val_pairs,
@@ -3334,14 +2020,7 @@ K = 10
 SEEDS = [42, 43, 44, 45, 46]
 
 # GAME variant: sweep tail_target
-# GAME_TAIL_TARGETS = [0.10, 0.20, 0.35, 0.50] 
 
-# POP_LAMBDAS = [
-#     {"lam_tail": 0.02, "lam_head": 0},   # new — weak (shows λ too low = no effect)
-#     {"lam_tail": 0.08,  "lam_head": 0},     # existing ✅
-#     {"lam_tail": 0.25, "lam_head": 0},    # new — moderate
-#     {"lam_tail": 0.50,  "lam_head": 0},     # existing ✅
-# ]
 
 GAME_TAIL_TARGETS = [0.05, 0.10, 0.15, 0.20, 0.35, 0.50, 0.65]
 
@@ -3988,13 +2667,11 @@ def analyze_and_report():
     print(f"  Plots : {PLOTS_DIR}")
 
 
-
     def leave_one_seed_out(df_raw, variant, group_col, x_col, y_col, ref_x, ref_y,
                             aggregate_fn=None, pareto_front_fn=None, hypervolume_fn=None):
         """
-        aggregate_fn, pareto_front_fn, hypervolume_fn: pass your existing
-        aggregate(), pareto_front(), hypervolume_2d() functions directly so this
-        reuses your exact HV methodology.
+        aggregate_fn, pareto_front_fn, hypervolume_fn: the aggregate(),
+        pareto_front() and hypervolume_2d() functions used for the main analysis.
         """
         sub = df_raw[df_raw["variant"] == variant]
         if sub.empty:
@@ -4045,93 +2722,15 @@ def analyze_and_report():
         return results_df
 
 
-    # leave_one_seed_out(
-    #     df_raw, variant="game", group_col="tail_target",
-    #     x_col="TailExposure@10_mean", y_col="NDCG@10_mean",
-    #     ref_x=REF_X, ref_y=REF_Y,
-    #     aggregate_fn=aggregate, pareto_front_fn=pareto_front, hypervolume_fn=hypervolume_2d,
-    # )
-
-
 # ============================================================
 # MAIN
 # ============================================================
 
-if __name__ == "__main__" and _want("legacy"):
-    required = ["Config", "GraphGameRec", "train_model", "evaluate_model",
-                "item_exposure_vector", "exposure_entropy", "exposure_gini",
-                "tail_recall_at_k", "train_graph", "test_pairs",
-                "user_to_items_train", "device"]
-    missing = [r for r in required if r not in globals()]
-    if missing:
-        raise RuntimeError("Missing required symbols: " + ", ".join(missing))
-
-    cfg0 = Config()
-    cfg0.use_lightgcn = True
-
-    num_items = train_graph["item"].num_nodes
-    HEAD_ITEMS, TAIL_ITEMS = build_head_tail_global(user_to_items_train, num_items)
-    print(f"HEAD: {len(HEAD_ITEMS)} items | TAIL: {len(TAIL_ITEMS)} items")
-
-    model = GraphGameRec(train_graph=train_graph, cfg=cfg).to(device)
-    globals()["model"] = model  # some eval fns read global `model`
-
-
-    # # # Training grids
-    run_base_grid(cfg0, HEAD_ITEMS, TAIL_ITEMS)
-    run_pop_grid(cfg0, HEAD_ITEMS, TAIL_ITEMS)
-    run_game_grid(cfg0, HEAD_ITEMS, TAIL_ITEMS)
-    run_simgcl_grid(cfg0, HEAD_ITEMS, TAIL_ITEMS)
-
-    # # # Analysis
-    analyze_and_report()
-
-
-    import json, glob, copy, os
-    import pandas as pd
     
     # reuse the harness functions already in scope: aggregate, pareto_front,
     # hypervolume_2d, dominance_rate, hv_common_range
     
-    # rows = []
-    # for p in glob.glob("pareto_lgcn_pareto_out/runs_json/*.json"):
-    #     rows.append(json.load(open(p)))
-    # df_all = pd.DataFrame(rows)
     
-    # for seed_set in ([42, 43], [42, 43, 44, 45, 46]):
-    #     df = df_all[df_all["seed"].isin(seed_set)]
-    #     print(f"\n=== seeds {seed_set} ===")
-    
-    #     def front_for(variant):
-    #         sub = df[df["variant"] == variant]
-    #         if sub.empty: return pd.DataFrame()
-    #         group = (["variant"] if variant == "base"
-    #                  else ["static_lam_tail"] if variant == "pop"
-    #                  else ["tail_target"])
-    #         return pareto_front(aggregate(sub, group),
-    #                             "TailExposure@10_mean", "NDCG@10_mean")
-    
-    #     f_game, f_pop, f_base = front_for("game"), front_for("pop"), front_for("base")
-    
-    #     for name, f in [("game", f_game), ("pop", f_pop)]:
-    #         hv = hypervolume_2d(f, "TailExposure@10_mean", "NDCG@10_mean", 0.00, 0.005)
-    #         print(f"  {name}: HV={hv:.5f}, front points={len(f)}")
-    
-    #     cr = hv_common_range({"pop": f_pop, "game": f_game},
-    #                          "TailExposure@10_mean", "NDCG@10_mean", ref_y=0.005)
-    #     print(f"  common-range: pop={cr['pop']:.5f} game={cr['game']:.5f} "
-    #           f"ratio={cr['game']/cr['pop']:.2f}")
-    #     print(f"  dominance game>pop = "
-    #           f"{dominance_rate(f_game, f_pop, 'TailExposure@10_mean', 'NDCG@10_mean'):.4f}")
-
-
-
-
-
-
-# In[343]:
-
-
 # ============================================================
 # CONSTRAINT ABLATION — ML-100K, LightGCN, 6 conditions × 5 seeds
 # ============================================================
@@ -4147,30 +2746,14 @@ ABLATION_CONFIGS = {
         lam_max_head = 0.0,   eta_head = 0.0,
         lam_max_plat = 0.0,   eta_plat = 0.0,
     ),
-    # "A2_head_only": dict(
-    #     lam_max_tail = 0.0,   eta_tail = 0.0,
-    #     lam_max_head = 1.0,   eta_head = 0.05,
-    #     lam_max_plat = 0.0,   eta_plat = 0.0,
-    # ),
     "A3_entropy_only": dict(
         lam_max_tail = 0.0,   eta_tail = 0.0,
         lam_max_head = 0.0,   eta_head = 0.0,
         lam_max_plat = 0.5,   eta_plat = 0.03,
     ),
 
-    # # --- pairs ---
-    # "A4_tail_head": dict(
-    #     lam_max_tail = 5.0,   eta_tail = 0.09,
-    #     lam_max_head = 1.0,   eta_head = 0.05,
-    #     lam_max_plat = 0.0,   eta_plat = 0.0,
-    # ),
-    # "A5_tail_entropy": dict(
-    #     lam_max_tail = 5.0,   eta_tail = 0.09,
-    #     lam_max_head = 0.0,   eta_head = 0.0,
-    #     lam_max_plat = 0.2,   eta_plat = 0.01,
-    # ),
 
-    # --- full GAME (sanity check — must match existing GAME target=0.10 result) ---
+    # --- all constraints ---
     "A6_full_GAME": dict(
         lam_max_tail = 5.0,   eta_tail = 0.3,
         lam_max_head = 0.0,   eta_head = 0.0,
@@ -4200,9 +2783,6 @@ SHARED_ABLATION = dict(
     eval_every = 20,    # ML-100K uses E_eval = 20 per Table 1
     seeds = [42, 43, 44, 45, 46],
 )
-
-
-# In[344]:
 
 
 ABLATION_RUNS_DIR = os.path.join(OUT_ROOT, "ablation_ml100k")
@@ -4257,9 +2837,6 @@ def aggregate_and_report_ablation():
               f"{r['Coverage@10_mean']:.4f}±{r['Coverage@10_std']:.4f}")
     print("=" * 90)
     print(f"\nFull table saved to: {out_csv}")
-
-
-# In[345]:
 
 
 import json
@@ -4327,7 +2904,7 @@ def run_one_ablation(base_cfg, condition_name, condition_overrides, seed,
         "run_id": run_id,
         "seed": seed,
 
-        # config snapshot — what was ON
+        # config snapshot
         "lam_max_tail": cfg.lam_max_tail,
         "lam_max_head": cfg.lam_max_head,
         "lam_max_plat": cfg.lam_max_plat,
@@ -4405,7 +2982,7 @@ def run_ablation_grid(base_cfg, head_items, tail_items,
     print("\n=== FULL ABLATION GRID ===")
     for cond_name, cond_overrides in conditions:
         for seed in seeds:
-            # skip the A6/seed42 we already ran
+            # skip runs that already exist
             if sanity_first and cond_name == "A6_full_GAME" and seed == 42:
                 continue
             run_one_ablation(
@@ -4417,16 +2994,6 @@ def run_ablation_grid(base_cfg, head_items, tail_items,
     aggregate_and_report_ablation()
 
 
-# In[346]:
-
-
-if __name__ == "__main__" and _want("legacy"):
-    # At the bottom of your main script, after run_game_grid(...):
-    cfg0 = Config()
-    run_ablation_grid(cfg0, HEAD_ITEMS, TAIL_ITEMS, sanity_first=True)
-
-
-# In[ ]:
 """
 xQuAD reranking baseline for fairness-aware recommendation.
 
@@ -4451,7 +3018,7 @@ Pipeline:
 
 Sweep lambda in {0.0, 0.1, 0.3, 0.5, 0.7, 0.9} to trace Pareto front.
 
-Fixes vs. original:
+Implementation notes:
   - Batched GPU scoring (no per-user GPU sync inside the loop)
   - Correct standard Gini formula (L1 norm, ascending sort)
   - _json_is_complete check replaces bare os.path.exists (skips corrupt/partial JSONs)
@@ -4840,49 +3407,12 @@ def run_xquad_grid(base_cfg, head_items, tail_items, num_items, seeds=None):
 # MAIN
 # ============================================================
 
-if __name__ == "__main__" and _want("legacy"):
-    required = [
-        "Config", "GraphGameRec", "train_graph",
-        "test_pairs", "user_to_items_train", "device",
-    ]
-    missing = [r for r in required if r not in globals()]
-    if missing:
-        raise RuntimeError("Missing required symbols: " + ", ".join(missing))
-
-    cfg0 = Config()
-    cfg0.use_lightgcn = True
-
-    num_items = train_graph["item"].num_nodes
-
-    # reuse same head/tail definition as main Pareto harness
-    pop    = torch.zeros(num_items)
-    for items in user_to_items_train.values():
-        for i in items:
-            pop[i] += 1
-
-    head_k     = max(1, int(0.10 * num_items))
-    HEAD_ITEMS = set(torch.topk(pop, head_k).indices.tolist())
-    eligible   = pop >= 5
-    thr        = torch.quantile(pop[eligible].float(), 0.20)
-    TAIL_ITEMS = set(torch.where((pop <= thr) & eligible)[0].tolist())
-
-    print(f"HEAD: {len(HEAD_ITEMS)} | TAIL: {len(TAIL_ITEMS)}")
-
-    rows = run_xquad_grid(cfg0, HEAD_ITEMS, TAIL_ITEMS, num_items)
-    print(f"\nDone. {len(rows)} xQuAD runs total.")
-
-
 
 # ============================================================
-# ALF PATCH SET — fixes 2, 6, 7 + entropy support (item 8)
-#
-# Paste these as new notebook cells AFTER your existing definitions.
-# They shadow get_batch and train_model by name, so later calls pick
-# them up automatically.
-#
-# Every fix is behind a flag in PATCHES so you can run the OLD and NEW
-# code paths in the same process with identical seeds and splits.
-# PATCHES all-False reproduces your current behaviour exactly.
+# Revised training components. get_batch and train_model below
+# supersede the earlier definitions. Each correction is behind a
+# flag in PATCHES; _lock_patches() enables the configuration used
+# for all reported runs.
 # ============================================================
 
 import os, json, copy, time, random
@@ -4892,14 +3422,13 @@ import torch
 import torch.nn.functional as F
 
 PATCHES = {
-    # Fix 2: negatives excluded val/test items -> test leakage into training
+    # negatives exclude training history only (no val/test shielding)
     "neg_leak":     False,
-    # Fix 6: tail negatives were truncated away by negs[:num_neg]
+    # shuffle head/tail negative draws so the mix ratio is respected
     "neg_shuffle":  False,
-    # Fix 7: val NDCG used a stale fp16 x_dict from the last train batch
+    # validation NDCG on fresh fp32 embeddings in eval mode
     "eval_embed":   False,
-    # Item 8: entropy primal/dual on different supports, and neither
-    #         matched Eq. 3's aggregate definition
+    # aggregate (catalogue-level) entropy for both primal and dual
     "entropy_agg":  False,
 }
 
@@ -4907,7 +3436,7 @@ EMPTY = frozenset()
 
 
 # ============================================================
-# PATCH A — get_batch  (fixes 2 and 6)
+# get_batch: negative sampling
 # ============================================================
 
 def get_batch(
@@ -4945,21 +3474,16 @@ def get_batch(
         neg_tail = torch.multinomial(p_tail, B * n_tail, replacement=True).view(B, n_tail)
         neg_pool = torch.cat([neg_head, neg_tail], dim=1)          # (B, n_draw)
 
-        # ---- FIX 6 ----------------------------------------------------
-        # Columns 0..n_head-1 are head draws, the rest tail. The filter
-        # below preserves order and then truncates to the first num_neg
-        # survivors, so tail draws almost never make it into the batch.
-        # Shuffling along dim 1 makes head_tail_mix_ratio actually bind.
+        # Columns 0..n_head-1 are head draws, the rest tail. Shuffle along
+        # dim 1 so truncation to num_neg keeps the head/tail mix ratio.
         if PATCHES["neg_shuffle"]:
             perm = torch.argsort(torch.rand(B, n_draw, device=neg_pool.device), dim=1)
             neg_pool = torch.gather(neg_pool, 1, perm)
 
         neg_items = []
         for bi, u in enumerate(valid_users):
-            # ---- FIX 2 ------------------------------------------------
-            # user_to_items_all includes the held-out val/test item, so the
-            # ranking loss never pushed the test item down. Exclude TRAIN
-            # history only.
+            # Exclude training history only: shielding the held-out val/test
+            # items from negative sampling would leak them into training.
             if PATCHES["neg_leak"]:
                 rated = user_to_items_train.get(u, EMPTY)
             else:
@@ -4981,17 +3505,16 @@ def get_batch(
 
 
 # ============================================================
-# PATCH B — entropy helpers (item 8)
+# Entropy helpers
 # ============================================================
 
 def soft_exposure_entropy(p, normalize=True, eps=1e-12):
     """
     AGGREGATE soft exposure entropy: entropy of the population-mean
     recommendation distribution. This is the differentiable analogue of
-    Eq. 3. The old code took the mean of PER-USER entropies, which is a
-    different quantity (Jensen: always <=) and can move in the opposite
-    direction -- peaked individual lists + broad catalog coverage is
-    exactly the regime you want, and per-user entropy penalises it.
+    Eq. 3. The mean of per-user entropies is a different quantity (by
+    Jensen, never larger) and penalises peaked individual lists even
+    when catalogue coverage is broad.
 
     p: (B, S) row-stochastic. Returns a scalar in [0,1] when normalize.
     """
@@ -5005,7 +3528,7 @@ def soft_exposure_entropy(p, normalize=True, eps=1e-12):
 
 
 def per_user_entropy(p, normalize=False, eps=1e-12):
-    """The OLD quantity, kept so the probe can log both side by side."""
+    """Mean per-user entropy, logged alongside the aggregate entropy for comparison."""
     p = p.float()
     H = -(p * torch.log(p.clamp(min=eps))).sum(dim=1).mean()
     if normalize:
@@ -5015,45 +3538,26 @@ def per_user_entropy(p, normalize=False, eps=1e-12):
 
 def entropy_target_fraction(cfg_obj, num_items):
     """
-    Old targets are absolute nats against a per-user, pool-limited
-    quantity. New targets are fractions of log N against an aggregate,
-    support-normalised quantity. These are NOT interchangeable -- run
-    the probe below and set entropy_target_frac from observed values.
+    Entropy targets are fractions of log N for the aggregate,
+    support-normalised entropy (not absolute nats of a per-user,
+    pool-limited quantity).
     """
     if hasattr(cfg_obj, "entropy_target_frac"):
         return float(cfg_obj.entropy_target_frac)
     return float(cfg_obj.entropy_target) / float(np.log(num_items))
 
 
-# ============================================================
-# PATCH C — train_model  (fixes 7 and entropy support)
-# Only the marked blocks differ from your original.
-# ============================================================
-
 def train_model(
-    model,
-    cfg,
-    save_path="models/graph_game_rec_model.pth",
-    eval_every=20,
-    patience=None,
-    min_delta=5e-4,
-    K=10,
-    MIN_INTERACTIONS=5,
-    margin=None,
-    tau_tail=0.10,
-    fairness_every=2,
+    model, cfg, save_path="models/graph_game_rec_model.pth",
+    eval_every=20, patience=None, min_delta=5e-4, K=10,
+    MIN_INTERACTIONS=5, margin=None, tau_tail=0.10, fairness_every=2,
 ):
-    import shutil
-
     if patience is None:
         patience = cfg.early_stop_patience
     if margin is None:
         margin = cfg.margin_train
 
-    optimizer = torch.optim.Adam(
-        model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay
-    )
-
+    optimizer = torch.optim.Adam(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
     use_amp = (device.type == "cuda")
     scaler = torch.cuda.amp.GradScaler(enabled=use_amp)
 
@@ -5064,32 +3568,34 @@ def train_model(
     with torch.no_grad():
         pop = model.item_pop.detach()
         num_items = pop.numel()
-
+        
         head_k = max(1, int(cfg.head_frac * num_items))
         head_top = torch.topk(pop, head_k).indices
         head_mask = torch.zeros(num_items, device=device)
         head_mask[head_top] = 1.0
-
         eligible = pop >= MIN_INTERACTIONS
         thr = torch.quantile(pop[eligible].float(), cfg.tail_frac)
         tail_idx = torch.where((pop <= thr) & eligible)[0]
-
-        TAIL_ITEMS = set(tail_idx.tolist())
         tail_mask = torch.zeros(num_items, device=device)
         tail_mask[tail_idx] = 1.0
         tail_mask_bool = tail_mask.bool()
         head_mask_bool = head_mask.bool()
-
         p_head = build_pop_sampling_dist(model.item_pop, alpha=0.75)
         p_tail = build_invpop_sampling_dist(model.item_pop, alpha=0.2)
 
+        # PBiLoss term
+        if cfg.use_pbiloss:
+            pbi_tail_item_set = set(tail_idx.tolist())
+            pbi_head_item_set = set(head_top.tolist())
+            poppos_unpop_idx, poppos_pop_idx = build_pbiloss_poppos_index(
+                user_to_items_train, pbi_tail_item_set, pbi_head_item_set)
+            poppos_T = build_poppos_tensors(poppos_unpop_idx, poppos_pop_idx,
+                                            model.encoder.num_users, device)
     game_warmup_epochs = cfg.game_warmup_epochs
     ent_target_frac = entropy_target_fraction(cfg, num_items)
     log_N = float(np.log(num_items))
 
-    val_users = torch.tensor(
-        [u for (u, _) in val_pairs], device=device, dtype=torch.long
-    )
+    val_users = torch.tensor([u for (u, _) in val_pairs], device=device, dtype=torch.long)
     _rows, _cols = [], []
     for bi, u_idx in enumerate(val_users.tolist()):
         rated = user_to_items_train_list.get(u_idx, [])
@@ -5100,15 +3606,10 @@ def train_model(
     val_mask_cols = torch.tensor(_cols, device=device, dtype=torch.long)
 
     tau_proxy_local = cfg.tau_proxy
-
     history = []
-    val_neg_cache = build_eval_neg_cache(
-        val_pairs, user_to_items_train, num_items, num_neg=100, seed=42
-    )
+    val_neg_cache = build_eval_neg_cache(val_pairs, user_to_items_train, num_items, num_neg=100, seed=42)
     val_users_t, val_gts_t, val_negs_t = build_eval_tensors(val_pairs, val_neg_cache)
-    val_users_t, val_gts_t, val_negs_t = to_device(
-        val_users_t, val_gts_t, val_negs_t, device
-    )
+    val_users_t, val_gts_t, val_negs_t = to_device(val_users_t, val_gts_t, val_negs_t, device)
 
     for epoch in range(1, cfg.epochs + 1):
         model.train()
@@ -5116,37 +3617,24 @@ def train_model(
         batch_count = 0
 
         for batch_users, batch_pos, batch_neg in get_batch(
-            user_list,
-            batch_size=cfg.batch_size,
-            num_neg=100,
-            p_head=p_head,
-            p_tail=p_tail,
-            mix=cfg.head_tail_mix_ratio,
+            user_list, batch_size=cfg.batch_size, num_neg=100,
+            p_head=p_head, p_tail=p_tail, mix=cfg.head_tail_mix_ratio,
         ):
             optimizer.zero_grad(set_to_none=True)
-
             with torch.cuda.amp.autocast(enabled=use_amp, dtype=torch.float16):
                 x_dict = model.get_embeddings()
                 z_u = x_dict["user"][batch_users]
                 z_pos = x_dict["item"][batch_pos]
                 z_neg = x_dict["item"][batch_neg]
-
-                loss = multi_negative_softmax_loss(
-                    z_u=z_u, z_pos=z_pos, z_neg=z_neg, tau=0.1
-                )
+                loss = multi_negative_softmax_loss(z_u=z_u, z_pos=z_pos, z_neg=z_neg, tau=0.1)
 
                 if cfg.use_simgcl:
                     base_emb = model.encoder.embedding.weight
-                    x1 = model.encoder.propagate_with_emb(
-                        add_noise(base_emb, eps=cfg.simgcl_eps)
-                    )
-                    x2 = model.encoder.propagate_with_emb(
-                        add_noise(base_emb, eps=cfg.simgcl_eps)
-                    )
+                    x1 = model.encoder.propagate_with_emb(add_noise(base_emb, eps=cfg.simgcl_eps))
+                    x2 = model.encoder.propagate_with_emb(add_noise(base_emb, eps=cfg.simgcl_eps))
                     loss = loss + cfg.simgcl_lambda * simgcl_loss(
                         x1["user"][batch_users], x2["user"][batch_users],
-                        x1["item"][batch_pos], x2["item"][batch_pos],
-                        tau_cl=cfg.simgcl_tau_cl,
+                        x1["item"][batch_pos], x2["item"][batch_pos], tau_cl=cfg.simgcl_tau_cl,
                     )
 
                 if cfg.use_lightgcn:
@@ -5156,14 +3644,19 @@ def train_model(
                         + emb[batch_pos + model.encoder.num_users].pow(2).sum()
                     )
 
+                if cfg.use_pbiloss:
+                    w = cfg.lam_tail if getattr(cfg, "alf_surrogate", "softmax") == "pbiloss" else cfg.pbiloss_weight
+                    if w > 0:
+                        pbi = pbiloss_poppos_loss_fast(batch_users, x_dict, poppos_T)
+                        if pbi is not None:
+                            loss = loss + w * pbi
+
                 if cfg.use_bias_penalty and epoch % fairness_every == 0:
                     z_u_norm = F.normalize(z_u, dim=-1)
                     sample_idx = torch.randint(0, num_items, (5000,), device=device)
                     z_items_sample = F.normalize(x_dict["item"][sample_idx], dim=-1)
                     scores_sampled = z_u_norm @ z_items_sample.t()
-
                     p = torch.softmax(scores_sampled / cfg.tau_proxy, dim=1)
-
                     sample_tail_mask = tail_mask_bool[sample_idx].float()
                     soft_tail_exp = (p * sample_tail_mask.unsqueeze(0)).sum(dim=1).mean()
 
@@ -5176,20 +3669,13 @@ def train_model(
                     if cfg.lam_head > 0:
                         sample_head_mask = head_mask_bool[sample_idx].float()
                         head_mass = (p * sample_head_mask.unsqueeze(0)).sum(dim=1)
-                        loss = loss + cfg.lam_head * F.relu(
-                            head_mass.mean() - cfg.head_target
-                        )
+                        loss = loss + cfg.lam_head * F.relu(head_mass.mean() - cfg.head_target)
 
-                    # ---- ITEM 8: entropy primal ---------------------
                     if cfg.lam_plat > 0:
                         if PATCHES["entropy_agg"]:
-                            # aggregate + normalised: same functional form
-                            # and same [0,1] scale as the dual signal below,
-                            # so the pool ceiling ln|S| cannot pin it.
                             ent_primal = soft_exposure_entropy(p, normalize=True)
                             ent_shortfall = F.relu(ent_target_frac - ent_primal)
                         else:
-                            # OLD: per-user mean, raw nats, capped at ln|S|
                             ent_primal = per_user_entropy(p, normalize=False)
                             ent_shortfall = F.relu(cfg.entropy_target - ent_primal)
                         loss = loss + cfg.lam_plat * ent_shortfall
@@ -5199,45 +3685,27 @@ def train_model(
             torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
             scaler.step(optimizer)
             scaler.update()
-
             total_loss += loss.item()
             batch_count += 1
 
         if epoch % eval_every == 0:
             model.eval()
             with torch.no_grad():
-
-                # ---- FIX 7 ----------------------------------------
-                # Old code passed the training loop's leftover x_dict:
-                # fp16, model.train(), and computed BEFORE that batch's
-                # optimizer step. Meanwhile exposure/entropy below used a
-                # fresh fp32 forward -- so NDCG and TailExp were measured
-                # on different embeddings.
-                if PATCHES["eval_embed"]:
-                    x_dict_val = model.get_embeddings()
-                    x_dict_for_ndcg = x_dict_val
-                else:
-                    x_dict_val = model.get_embeddings()
-                    x_dict_for_ndcg = x_dict          # stale fp16 (old path)
-
+                x_dict_val = model.get_embeddings()
                 val_res = evaluate_model_candidate_fast(
-                    val_users_t, val_gts_t, val_negs_t,
-                    x_dict_for_ndcg, k=K, batch_size=4096, track_coverage=True,
+                    val_users_t, val_gts_t, val_negs_t, x_dict_val,
+                    k=K, batch_size=4096, track_coverage=True,
                 )
                 val_ndcg = val_res["NDCG@K"]
 
-                exposure = item_exposure_vector(
-                    model, val_pairs, user_to_items_train, k=K
-                )
+                exposure = item_exposure_vector(model, val_pairs, user_to_items_train, k=K)
                 total_expo = exposure.sum().clamp(min=1e-8)
                 head_share = (exposure * head_mask).sum() / total_expo
                 tail_share = (exposure * tail_mask).sum() / total_expo
-                entropy_expo = exposure_entropy(exposure)      # Eq. 3, discrete
+                entropy_expo = exposure_entropy(exposure)
 
-                # ---- full-catalog soft quantities + PROBE ----------
                 z_items_norm = F.normalize(x_dict_val["item"], dim=-1)
                 val_batch_size = 512
-
                 p_bar_full = torch.zeros(num_items, device=device, dtype=torch.float32)
                 per_user_ent_sum = 0.0
                 soft_tail_sum = 0.0
@@ -5247,99 +3715,71 @@ def train_model(
                     batch_u = val_users[i: i + val_batch_size]
                     z_u_val_batch = F.normalize(x_dict_val["user"][batch_u], dim=-1)
                     scores_val_b = z_u_val_batch @ z_items_norm.t()
-
                     bsz = batch_u.size(0)
                     sel = (val_mask_rows >= i) & (val_mask_rows < i + bsz)
                     if sel.any():
                         scores_val_b[val_mask_rows[sel] - i, val_mask_cols[sel]] = -1e9
-
                     p_val_b = torch.softmax(scores_val_b / tau_proxy_local, dim=1).float()
-
                     p_bar_full += p_val_b.sum(dim=0)
-                    per_user_ent_sum += float(
-                        -(p_val_b * torch.log(p_val_b.clamp(min=1e-12))).sum(dim=1).sum()
-                    )
+                    per_user_ent_sum += float(-(p_val_b * torch.log(p_val_b.clamp(min=1e-12))).sum(dim=1).sum())
                     soft_tail_sum += float((p_val_b * tail_mask).sum(dim=1).sum())
                     n_u += bsz
 
                 p_bar_full = p_bar_full / p_bar_full.sum().clamp(min=1e-12)
-                ent_agg_full = float(
-                    -(p_bar_full * torch.log(p_bar_full.clamp(min=1e-12))).sum()
-                )
+                ent_agg_full = float(-(p_bar_full * torch.log(p_bar_full.clamp(min=1e-12))).sum())
                 ent_agg_full_norm = ent_agg_full / log_N
                 ent_peruser_full = per_user_ent_sum / max(1, n_u)
                 soft_tail_val = soft_tail_sum / max(1, n_u)
 
-                # ---- ITEM 8: entropy dual signal -------------------
                 if PATCHES["entropy_agg"]:
                     v_plat = ent_target_frac - ent_agg_full_norm
                 else:
                     v_plat = cfg.entropy_target - ent_peruser_full
-
                 v_head = head_share.item() - cfg.head_target
                 v_tail = cfg.tail_target - tail_share.item()
 
-                print(
-                    f"  ep{epoch:4d} NDCG={val_ndcg:.4f} Tail={tail_share:.4f} "
-                    f"EntAggNorm={ent_agg_full_norm:.4f} "
-                    f"EntPerUser={ent_peruser_full:.3f} "
-                    f"EntDiscrete={entropy_expo:.3f} lam_t={cfg.lam_tail:.3f}"
-                )
+                print(f"  ep{epoch:4d} NDCG={val_ndcg:.4f} Tail={tail_share:.4f} "
+                      f"EntAggNorm={ent_agg_full_norm:.4f} lam_t={cfg.lam_tail:.3f}")
 
             history.append({
-                "epoch": int(epoch),
-                "ndcg": float(val_ndcg),
+                "epoch": int(epoch), "ndcg": float(val_ndcg),
                 "recall": float(val_res.get("Recall@K", float("nan"))),
                 "coverage": float(val_res.get("Coverage", float("nan"))),
-                "gini": float(exposure_gini(exposure)),
-                "tail": float(tail_share),
-                "head": float(head_share),
-                "ent_discrete": float(entropy_expo),
-                # --- probe columns: everything needed to calibrate tau_ent
-                "ent_agg_full": float(ent_agg_full),
-                "ent_agg_full_norm": float(ent_agg_full_norm),
-                "ent_peruser_full": float(ent_peruser_full),
-                "log_N": log_N,
-                "soft_tail": float(soft_tail_val),
-                "v_tail_hard": float(v_tail),
-                "v_plat": float(v_plat),
-                "lam_tail": float(cfg.lam_tail),
-                "lam_plat": float(cfg.lam_plat),
-                "train_loss": float(total_loss / max(1, batch_count)),
-                "tail_target": float(cfg.tail_target),
-                "path": f"{save_path}.ep{epoch}",
+                "gini": float(exposure_gini(exposure)), "tail": float(tail_share),
+                "head": float(head_share), "ent_discrete": float(entropy_expo),
+                "ent_agg_full": float(ent_agg_full), "ent_agg_full_norm": float(ent_agg_full_norm),
+                "ent_peruser_full": float(ent_peruser_full), "log_N": log_N,
+                "soft_tail": float(soft_tail_val), "v_tail_hard": float(v_tail),
+                "v_plat": float(v_plat), "lam_tail": float(cfg.lam_tail),
+                "lam_plat": float(cfg.lam_plat), "train_loss": float(total_loss / max(1, batch_count)),
+                "tail_target": float(cfg.tail_target), "path": f"{save_path}.ep{epoch}",
             })
-
             os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
             torch.save(model.state_dict(), history[-1]["path"])
 
             if cfg.use_game_theory and epoch > game_warmup_epochs:
-                cfg.lam_tail = damped_dual_update(
-                    cfg.lam_tail, v_tail, cfg.eta_tail, cfg.lam_max_tail, cfg.dual_damping
-                )
-                cfg.lam_head = damped_dual_update(
-                    cfg.lam_head, v_head, cfg.eta_head, cfg.lam_max_head, cfg.dual_damping
-                )
-                cfg.lam_plat = damped_dual_update(
-                    cfg.lam_plat, v_plat, cfg.eta_plat, cfg.lam_max_plat, cfg.dual_damping
-                )
+                cfg.lam_tail = damped_dual_update(cfg.lam_tail, v_tail, cfg.eta_tail, cfg.lam_max_tail, cfg.dual_damping)
+                cfg.lam_head = damped_dual_update(cfg.lam_head, v_head, cfg.eta_head, cfg.lam_max_head, cfg.dual_damping)
+                cfg.lam_plat = damped_dual_update(cfg.lam_plat, v_plat, cfg.eta_plat, cfg.lam_max_plat, cfg.dual_damping)
 
             if val_ndcg > best_ndcg + min_delta:
                 best_ndcg = val_ndcg
                 bad_epochs = 0
             else:
                 bad_epochs += 1
-
             if bad_epochs >= patience:
                 print("Early stopping.")
                 break
 
-    # NOTE: still the hardcoded 0.05 from your original (issue 4).
-    # Left as-is deliberately so this A/B isolates fixes 2/6/7/8 only.
+    # ---- checkpoint selection ----
     REPORTING_TOL_FRAC = 0.05
-
     best_seen = max(h["ndcg"] for h in history)
     report_band = [h for h in history if h["ndcg"] >= best_seen - REPORTING_TOL_FRAC * best_seen]
+
+    final_h = history[-1]
+    if not any(h["epoch"] == final_h["epoch"] for h in report_band):
+        report_band = report_band + [final_h]  # never discard the run's true endpoint
+
     argmax_h = max(history, key=lambda h: h["ndcg"])
     pick = max(report_band, key=lambda h: h["tail"])
     if pick["tail"] - argmax_h["tail"] < 0.01:
@@ -5351,25 +3791,20 @@ def train_model(
             os.remove(h["path"])
 
     return {
-        "best_val_ndcg": pick["ndcg"],
-        "selected_epoch": pick["epoch"],
-        "selected_tail": pick["tail"],
-        "argmax_ndcg": argmax_h["ndcg"],
-        "argmax_epoch": argmax_h["epoch"],
-        "argmax_tail": argmax_h["tail"],
-        "ndcg_tol": REPORTING_TOL_FRAC,
-        "history": history,
+        "best_val_ndcg": pick["ndcg"], "selected_epoch": pick["epoch"], "selected_tail": pick["tail"],
+        "argmax_ndcg": argmax_h["ndcg"], "argmax_epoch": argmax_h["epoch"], "argmax_tail": argmax_h["tail"],
+        "ndcg_tol": REPORTING_TOL_FRAC, "history": history,
     }
 
 
 # ============================================================
-# PATCH D — A/B diff runner
+# Experiment runner (_run_arm): trains one arm and writes its JSON
 # ============================================================
 
 DIFF_DIR = "patch_diff_out"
 os.makedirs(DIFF_DIR, exist_ok=True)
 
-# ---- 1. _run_arm gets a tau_proxy override ----
+# ---- tau_proxy override ----
 def _run_arm(arm_name, variant, seed, head_items, tail_items,
              tail_target=None, entropy_on=False, tail_on=True, K=10,
              tau_proxy=None, patience=20, epochs=1000, entropy_target=None,
@@ -5489,13 +3924,8 @@ def _run_arm(arm_name, variant, seed, head_items, tail_items,
     return row
  
  
-
 def run_patch_diff(seed=42, tail_target=0.10, K=10):
-    """
-    OLD vs NEW on ML-100K, seed 42, entropy OFF so the diff isolates
-    fixes 2/6/7. Entropy calibration comes from the probe columns, which
-    are logged either way.
-    """
+    """Uncorrected vs corrected pipeline on one seed, entropy off (diagnostic)."""
     num_items = train_graph["item"].num_nodes
     head_items, tail_items = build_head_tail_global(user_to_items_train, num_items)
 
@@ -5547,13 +3977,9 @@ def run_patch_diff(seed=42, tail_target=0.10, K=10):
     return df
 
 
-# if __name__ == "__main__":
-#     df = run_patch_diff(seed=42, tail_target=0.10)
-
 # ============================================================
-# ATTRIBUTION RUN — one flag at a time
-# Requires the patch cells from alf_patches_and_diff.py to be loaded.
-# ~8 runs x ~25s on ML-100K = about 4 minutes.
+# Attribution diagnostic: enable one pipeline correction at a time
+# (not used in the paper).
 # ============================================================
 
 import pandas as pd
@@ -5612,28 +4038,11 @@ def run_attribution(seed=42, tail_target=0.10, K=10):
     return df
 
 
-# run_attribution(seed=42, tail_target=0.10)
-
 # ============================================================
-# SHAM-HOLDOUT TEST
-#
-# Question: under the OLD sampler, is the test item ranked highly
-# because the model learned to like it, or because it was the only
-# unseen item never used as a negative?
-#
-# Method: pick one item per user that the user has NEVER interacted
-# with (not in train, val or test). Shield it from negative sampling
-# exactly like the old code shields the val/test items. Train BASE.
-# Then measure where that sham item lands.
-#
-# Null expectation for an arbitrary unseen item: HR@10 ~= 10/1682 = 0.6%.
-#
-# If sham HR@10 comes back near the real test HR (22.7%), the old
-# number is measuring shielding, not preference.
-# If sham HR@10 comes back near 1%, I'm wrong and the drop has
-# another cause.
-#
-# Requires the patch cells from alf_patches_and_diff.py.
+# Sham-holdout diagnostic (not used in the paper): shield one
+# never-interacted item per user from negative sampling and
+# measure its HR@10. For an arbitrary unseen item the null
+# expectation is HR@10 ~ 10/|I|.
 # ============================================================
 
 import numpy as np
@@ -5694,7 +4103,7 @@ def get_batch(train_users, batch_size, num_neg=100, p_head=None,
                 rated = set(user_to_items_train.get(u, EMPTY))
             else:
                 rated = set(user_to_items_all[u])
-            # shield one never-interacted item, same as old code shields val/test
+            # shield one never-interacted item per user
             if PATCHES["sham_shield"] and u in SHAM_ITEMS:
                 rated = rated | {SHAM_ITEMS[u]}
 
@@ -5785,20 +4194,11 @@ def run_sham_test(seed=42, K=10):
     return row, res
 
 
-# run_sham_test(seed=42)
-
 # ============================================================
-# SCORING ABLATION — cosine vs inner product
-#
-# Your BASE uses cosine similarity, not LightGCN's inner product.
-# Cosine discards ||e_i||, which is exactly the degree-induced norm
-# term that DNA (ref [6]) exists to remove. So BASE is already
-# partially popularity-debiased.
-#
-# This measures how much: NDCG cost and tail-exposure gain from the
-# scoring choice alone, before any fairness constraint.
-#
-# Requires the patch cells from alf_patches_and_diff.py.
+# Scoring diagnostic (Table 1): cosine vs inner-product scoring.
+# Cosine drops ||e_i||, the degree-induced norm term, so it is
+# already partly popularity-debiasing; this measures its NDCG
+# cost and tail-exposure gain before any fairness constraint.
 # ============================================================
 
 import torch
@@ -5930,7 +4330,7 @@ def evaluate_model_candidate_fast(users_t, gts_t, negs_t, x_dict,
 
 # ---- runner --------------------------------------------------
 def run_scoring_ablation(seeds=(42,), K=10):
-    """BASE only, leak fix on, shuffle off. Cosine vs inner product."""
+    """BASE only: cosine vs inner-product scoring."""
 
     num_items = train_graph["item"].num_nodes
     head_items, tail_items = build_head_tail_global(
@@ -5997,110 +4397,19 @@ def run_scoring_ablation(seeds=(42,), K=10):
 
 
 # ============================================================
-# PHASE 2 — ML-100K, seed 42, fixes 1a–1d ON
-# Entropy constraint ON for ALF only
+# Single-seed check with all pipeline corrections on (diagnostic)
 # ============================================================
-# import copy
-
-# PATCHES.update({
-#     "neg_leak": True,
-#     "neg_shuffle": False,
-#     "eval_embed": True,
-#     "entropy_agg": True,
-#     "inner_product": False,
-#     "sham_shield": False,
-# })
-
-# num_items = train_graph["item"].num_nodes
-# head_items, tail_items = build_head_tail_global(user_to_items_train, num_items)
-
-# print("PATCHES:", PATCHES)
-# print(f"num_items={num_items}  |tail|={len(tail_items)}  |head|={len(head_items)}")
-
-# base_fixed = _run_arm(
-#     "ml100k_base_fixed", "base", 42,
-#     head_items, tail_items,
-#     entropy_on=False, K=10,
-# )
-
-# alf_fixed = _run_arm(
-#     "ml100k_alf_fixed", "game", 42,
-#     head_items, tail_items,
-#     tail_target=0.10, entropy_on=True, K=10,
-# )
-
-# print("\n" + "=" * 72)
-# print("E_leak_eval (attribution, entropy off)")
-# print("  BASE: NDCG=0.0584  TailExp=0.0478")
-# print("  ALF:  NDCG=0.0634  TailExp=0.0621")
-# print("  Ratio: 1.30x")
-# print("=" * 72)
-# print("Fixed (leak + fresh embeds + aggregate entropy)")
-# print(f"  BASE: NDCG={base_fixed['NDCG@10']:.4f}  TailExp={base_fixed['TailExposure@10']:.4f}  "
-#       f"ep={base_fixed['selected_epoch']}  EntAggNorm={base_fixed['ent_agg_full_norm_last']:.4f}")
-# print(f"  ALF:  NDCG={alf_fixed['NDCG@10']:.4f}  TailExp={alf_fixed['TailExposure@10']:.4f}  "
-#       f"ep={alf_fixed['selected_epoch']}  EntAggNorm={alf_fixed['ent_agg_full_norm_last']:.4f}  "
-#       f"lam_t={alf_fixed['final_lam_tail']:.3f}")
-# ratio = alf_fixed["TailExposure@10"] / max(base_fixed["TailExposure@10"], 1e-12)
-# print(f"  Ratio: {ratio:.2f}x")
-# print("=" * 72)
-
-# if 1.1 <= ratio <= 1.5:
-#     print("GO  — relative structure holds. Proceed to Phase 3.")
-# elif 1.0 <= ratio < 1.1:
-#     print("BORDERLINE  — lift may have vanished. Do not launch Phase 4.")
-# else:
-#     print("NO-GO — ratio left the 1.1–1.5 band. Stop and inspect history JSON.")
 
 
 # ============================================================
-# PHASE 3 — scoring ablation, dataset currently in scope
-# BASE only, leak+eval_embed on, shuffle off, entropy off
+# Scoring diagnostic, BASE only
 # ============================================================
-# PATCHES.update({
-#     "neg_leak": True,
-#     "neg_shuffle": False,
-#     "eval_embed": True,
-#     "entropy_agg": False,
-#     "inner_product": False,
-#     "sham_shield": False,
-# })
-
-# rows = run_scoring_ablation(seed=42, K=10)
-
-# inner = next(r for r in rows if r["scoring"] == "inner")
-# cosine = next(r for r in rows if r["scoring"] == "cosine")
-
-# print("\n" + "=" * 72)
-# print("PHASE 3 SUMMARY")
-# print("=" * 72)
-# print(f"  {'':<18}{'inner':>10}{'cosine':>10}{'delta':>10}{'ratio':>10}")
-# for m in ["NDCG@10", "Recall@10", "Coverage@10", "TailExposure@10", "ExposureGini"]:
-#     a, b = inner[m], cosine[m]
-#     ratio = b / a if a else float("nan")
-#     print(f"  {m:<18}{a:>10.4f}{b:>10.4f}{b-a:>+10.4f}{ratio:>10.2f}x")
-# print("=" * 72)
-# print(f"  Tail ratio (cosine/inner) = {cosine['TailExposure@10']/inner['TailExposure@10']:.2f}x")
-# print(f"  NDCG  ratio (cosine/inner) = {cosine['NDCG@10']/inner['NDCG@10']:.2f}x")
-
 
 
 # ============================================================
-# PHASE 4 — FULL GRID
-#
-# 3 datasets x {BASE, ALF tau=0.10} x 5 seeds = 30 runs, ~20h GPU.
-#
-# Locked config (do not change mid-run):
-#   neg_leak=True, neg_shuffle=False, eval_embed=True,
-#   entropy_agg=True, inner_product=False, sham_shield=False
-#   split: current leave-one-out, scoring: cosine, tau_r=0.1
-#
-# Resumable: re-running this cell skips any (dataset, config, seed)
-# already present in the results CSV, so a crash costs you nothing
-# but wall-clock.
-#
-# Requires: alf_patches_and_diff.py cells already loaded (get_batch,
-# train_model, _run_arm, build_head_tail_global, PATCHES, etc.)
+# Default-configuration grid: BASE and ALF-S at the default target,
+# five seeds (phase4_grid.csv). Resumable: (dataset, config, seed)
+# entries already in the CSV are skipped.
 # ============================================================
 
 import os
@@ -6130,13 +4439,8 @@ CONFIGS = [
 ]
 
 # ------------------------------------------------------------
-# TODO: wire this up to your actual dataset loaders.
-# Each loader must rebuild the globals train_model/_run_arm read:
-#   train_graph, val_pairs, test_pairs, val_ratings,
-#   user_to_items_train, user_to_items_all,
-#   user_to_items_train_list, model.item_pop (rebuilt on model init)
-# If you already have load_ml100k() / load_ml1m() / load_yelp()
-# functions from earlier in the notebook, just call them here.
+# Dataset dispatch. The loader of the dataset in scope rebuilds the
+# globals read by train_model/_run_arm.
 # ------------------------------------------------------------
 def load_dataset(name):
     if name == "ml100k":
@@ -6155,7 +4459,7 @@ def _ensure_csv():
             csv.DictWriter(f, fieldnames=FIELDS).writeheader()
 
 
-# ---- 3. thread tau_proxy through the grid cell runner ----
+# ---- grid cell runner ----
 def _row_from_json(dataset, config_name, seed, run_id):
     """
     Build the CSV row straight from a saved arm .json -- no retraining.
@@ -6351,90 +4655,14 @@ def summarize_grid():
 
 # ------------------------------------------------------------
 if _want("base_alf"):
-    run_full_grid()       # kicks off the ~20h run, resumable
-    summarize_grid()      # call after it finishes (or partway through)
+    run_full_grid()       # resumable
+    summarize_grid()
 # ------------------------------------------------------------
 
-# import torch
-# import torch.nn.functional as F
-# import numpy as np
-
-# @torch.no_grad()
-# def calibrate_tau_proxy(model, val_pairs, tail_mask, num_items,
-#                         taus=(0.01, 0.02, 0.03, 0.05, 0.07, 0.10, 0.15),
-#                         sample_size=5000, n_probe_samples=3, seed=0):
-#     model.eval()
-#     x_dict = model.get_embeddings()
-#     z_items_full = F.normalize(x_dict["item"], dim=-1)
-#     dev = z_items_full.device
-#     val_users = torch.tensor([u for (u, _) in val_pairs], device=dev)
-
-#     print(f"{'tau':<8}{'soft_tail_mean':<18}{'soft_tail_std':<16}"
-#           f"{'max_prob_mass':<16}{'entropy_norm':<14}")
-#     print("-" * 72)
-
-#     results = []
-#     torch.manual_seed(seed)
-
-#     for tau in taus:
-#         tail_vals, max_mass_vals, ent_vals = [], [], []
-
-#         for _ in range(n_probe_samples):
-#             sample_idx = torch.randint(0, num_items, (sample_size,), device=dev)
-#             z_sample = F.normalize(x_dict["item"][sample_idx], dim=-1)
-#             tail_in_sample = tail_mask[sample_idx].float()
-
-#             for i in range(0, len(val_users), 512):
-#                 batch_u = val_users[i:i+512]
-#                 z_u = F.normalize(x_dict["user"][batch_u], dim=-1)
-#                 scores = z_u @ z_sample.t()
-#                 p = torch.softmax(scores / tau, dim=1)
-
-#                 tail_vals.append((p * tail_in_sample).sum(dim=1))
-#                 max_mass_vals.append(p.max(dim=1).values)
-
-#                 p_bar = p.mean(dim=0)
-#                 p_bar = p_bar / p_bar.sum().clamp(min=1e-12)
-#                 H = -(p_bar * torch.log(p_bar.clamp(min=1e-12))).sum()
-#                 ent_vals.append(H / float(np.log(sample_size)))
-
-#         tail_cat = torch.cat(tail_vals)
-#         mass_cat = torch.cat(max_mass_vals)
-#         ent_mean = torch.stack(ent_vals).mean().item()
-
-#         row = {
-#             "tau": tau,
-#             "soft_tail_mean": tail_cat.mean().item(),
-#             "soft_tail_std": tail_cat.std().item(),
-#             "max_prob_mass": mass_cat.mean().item(),
-#             "entropy_norm": ent_mean,
-#         }
-#         results.append(row)
-#         print(f"{tau:<8}{row['soft_tail_mean']:<18.4f}{row['soft_tail_std']:<16.4f}"
-#               f"{row['max_prob_mass']:<16.4f}{row['entropy_norm']:<14.4f}")
-
-#     print("\nPick tau where soft_tail_mean sits clearly below your target (0.15)")
-#     print("with nonzero std, and max_prob_mass is neither ~0 nor ~1.")
-#     return results
-
-
-# # ---- run it on an existing yelp/BASE checkpoint (any seed works) ----
-# num_items = train_graph["item"].num_nodes  # should be Yelp's, if loaded
-# head_items, tail_items = build_head_tail_global(user_to_items_train, num_items)
-# tail_mask = torch.zeros(num_items, device=device)
-# tail_mask[list(tail_items)] = 1.0
-
-# model = GraphGameRec(train_graph=train_graph, cfg=cfg).to(device)
-# globals()["model"] = model
-
-# model.load_state_dict(torch.load("patch_diff_out/ml100k_BASE_seed42.pth",
-#                                   map_location=device))
-# calibrate_tau_proxy(model, val_pairs, tail_mask, num_items)
 
 # ============================================================
-# xQuAD RERANKING on corrected BASE checkpoints.
-# No training -- pure reranking + eval. Safe to run alongside the
-# Yelp ALF retrain; only reads {dataset}_BASE_seed{s}.pth files.
+# xQuAD reranking of the BASE checkpoints (no training; reads
+# {dataset}_BASE_seed{s}.pth).
 # ============================================================
 import os, json, copy
 from collections import defaultdict
@@ -6607,27 +4835,10 @@ if _want("xquad"):
     run_xquad_all()
 
 # ============================================================
-# POP GRID -- static-penalty baseline, corrected pipeline.
-#
-# Decision: relabel, not fix. POP keeps its original objective,
-#   loss = loss - lam_tail * soft_tail_exp   (unbounded, no target,
-#   no rectifier -- this is what train_model already does when
-#   cfg.use_game_theory=False and cfg.use_bias_penalty=True).
-# This is intentionally NOT the same objective as ALF. Paper text
-# describes POP as a static popularity regularizer (Abdollahpouri
-# et al. 2017), not a fixed-lambda ALF.
-#
-# But it runs through the SAME corrected pipeline as BASE/ALF:
-# leak fix, fresh eval embeddings, cosine scoring (_lock_patches()
-# handles this). Old POP numbers used the leaky sampler and are
-# not valid comparisons anymore.
-#
-# Lambda grid matches the original harness, applied uniformly to
-# start. After this finishes, check whether each dataset's attained
-# POP tail-exposure range covers its ALF range (you already know
-# ALF's: ~0.063 ML-100K, ~0.086 ML-1M, ~0.15-0.17 Yelp) -- extend
-# the grid with a couple more lambda points per dataset if it
-# doesn't reach that far, per the paper's own grid-design criterion.
+# POP: static softmax tail-mass penalty,
+#   loss = loss - lam_tail * soft_tail_exp
+# (no target, no rectifier), trained through the same pipeline
+# as BASE and ALF (_lock_patches()).
 # ============================================================
 import copy, os, json, time, csv
 
@@ -6781,26 +4992,8 @@ if _want("pop"):
     run_pop_grid()
 
 # ============================================================
-# MULTI-TARGET PARETO SWEEP for ALF.
-#
-# Targets match the original paper's Tables 4-6. The headline
-# target per dataset (already run with 5 clean seeds in Phase 4)
-# is pre-seeded from phase4_grid.csv rather than retrained.
-#
-# tau_proxy stays fixed per dataset at the values already validated:
-#   ml100k/ml1m: 0.10      yelp: 0.03
-# Headroom (target - BASE's soft_tail_mean at that tau) only grows
-# as target increases past the headline point, so this should hold
-# across the sweep. Not re-verified per point -- if a specific
-# target looks stuck at BASE level unexpectedly, that's worth a
-# quick calibration check before assuming it's a real result.
-#
-# Two regions are EXPECTED to come back flat, not broken:
-#   - target=0.05 on every dataset (near/below BASE's own level,
-#     same as the original paper's own observation)
-#   - target=0.10 on Yelp specifically (headroom ~0.006 at tau=0.03
-#     -- matches the original paper's own text: "tau=0.10 barely
-#     moves" on Yelp)
+# ALF-S target sweep (pareto_sweep.csv). tau_proxy is fixed per
+# dataset: 0.10 on MovieLens, 0.03 on Yelp2018.
 # ============================================================
 import copy, os, json, time, csv
 import pandas as pd
@@ -6815,10 +5008,7 @@ TARGETS_BY_DATASET = {
 
 TAU_PROXY_BY_DATASET = {"ml100k": 0.10, "ml1m": 0.10, "yelp": 0.03}
 
-# (config name as it appears in phase4_grid.csv, target value).
-# CONFIRM the yelp entry matches what's actually in your CSV
-# ("ALF" or "ALF_0.15") before running -- print(df[df.dataset=="yelp"])
-# on phase4_grid.csv to check.
+# (config name as it appears in phase4_grid.csv, target value)
 HEADLINE_BY_DATASET = {
     "ml100k": ("ALF", 0.10),
     "ml1m":   ("ALF", 0.10),
@@ -6961,50 +5151,11 @@ def summarize_pareto_sweep():
     return df, agg
 
 
-# import json
-
-# def inspect_late_epochs(dataset, target, seed, n_last=10):
-#     run_id = f"{dataset}_ALFsweep_t{target:.2f}_seed{seed}"
-#     path = f"patch_diff_out/{run_id}.json"
-#     with open(path) as f:
-#         full = json.load(f)
-#     hist = full["history"]
-#     sel_epoch = full["selected_epoch"]
-#     print(f"\n{run_id}  selected_epoch={sel_epoch}  "
-#           f"last logged epoch={hist[-1]['epoch']}  total epochs cap={1000}")
-#     print(f"{'epoch':<8}{'ndcg':<10}{'tail':<10}{'lam_tail':<10}")
-#     for h in hist[-n_last:]:
-#         print(f"{h['epoch']:<8}{h['ndcg']:<10.4f}{h['tail']:<10.4f}{h['lam_tail']:<10.4f}")
-
-# # the worst offenders: high target, low achieved, early stop
-# inspect_late_epochs("ml100k", 0.65, 42)
-# inspect_late_epochs("ml100k", 0.65, 43)   # this one only reached 0.298 -- worst case
-# inspect_late_epochs("ml100k", 0.50, 44)   # only reached 0.217, weakest of the target=0.50 seeds
-# inspect_late_epochs("ml100k", 0.50, 45)   # reached 0.506, best of that group -- compare
-
-# # for reference, a target that converged fine
-# inspect_late_epochs("ml100k", 0.35, 42)
-
 # ============================================================
-# FIX: checkpoint selection was discarding a run's actual converged
-# endpoint. The 5%-of-peak NDCG tolerance band was built around the
-# assumption that NDCG stays roughly flat near its peak -- true for
-# low/moderate tail_target, false at high target, where the dual
-# keeps escalating pressure (never plateauing, since the target
-# hasn't been met) and NDCG erodes by design as training proceeds.
-# By the time the run reaches its genuinely most-converged state
-# (highest tail, right before early-stopping patience fires), NDCG
-# has often drifted outside the 5% band -- so that epoch's checkpoint
-# gets excluded from consideration AND deleted, and selection falls
-# back to a much less-pushed epoch. Confirmed on ml100k target=0.65
-# seed42: final logged epoch (440) had tail=0.648, ~at target; the
-# selection rule discarded it and picked epoch 300 (tail=0.42) instead.
-#
-# Fix: always admit the run's final logged epoch into the candidate
-# band, regardless of whether its NDCG clears the tolerance. Doesn't
-# change behavior for runs where the final epoch already qualifies
-# (i.e. every low/moderate-target run so far) -- only stops discarding
-# it when it doesn't.
+# train_model with the final checkpoint-selection rule: among logged
+# epochs within 95% of the best validation NDCG, plus the final
+# epoch, take the highest validation TailExp if it exceeds the
+# best-NDCG epoch's by at least 0.01 (paper Sect. 4.5).
 # ============================================================
 import shutil, os, json, time, copy
 import torch
@@ -7039,262 +5190,10 @@ def pbiloss_poppos_loss_fast(batch_users, x_dict, T):
     z_j = _maybe_norm(x_dict["item"][j])
     return F.softplus(-((z_u * z_i).sum(-1) - (z_u * z_j).sum(-1))).mean()
 
-def train_model(
-    model, cfg, save_path="models/graph_game_rec_model.pth",
-    eval_every=20, patience=None, min_delta=5e-4, K=10,
-    MIN_INTERACTIONS=5, margin=None, tau_tail=0.10, fairness_every=2,
-):
-    if patience is None:
-        patience = cfg.early_stop_patience
-    if margin is None:
-        margin = cfg.margin_train
-
-    optimizer = torch.optim.Adam(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
-    use_amp = (device.type == "cuda")
-    scaler = torch.cuda.amp.GradScaler(enabled=use_amp)
-
-    user_list = list(user_to_items_train.keys())
-    best_ndcg = -float("inf")
-    bad_epochs = 0
-
-    with torch.no_grad():
-        pop = model.item_pop.detach()
-        num_items = pop.numel()
-        
-        head_k = max(1, int(cfg.head_frac * num_items))
-        head_top = torch.topk(pop, head_k).indices
-        head_mask = torch.zeros(num_items, device=device)
-        head_mask[head_top] = 1.0
-        eligible = pop >= MIN_INTERACTIONS
-        thr = torch.quantile(pop[eligible].float(), cfg.tail_frac)
-        tail_idx = torch.where((pop <= thr) & eligible)[0]
-        tail_mask = torch.zeros(num_items, device=device)
-        tail_mask[tail_idx] = 1.0
-        tail_mask_bool = tail_mask.bool()
-        head_mask_bool = head_mask.bool()
-        p_head = build_pop_sampling_dist(model.item_pop, alpha=0.75)
-        p_tail = build_invpop_sampling_dist(model.item_pop, alpha=0.2)
-
-        # Block FOR PBI LOSS only
-        if cfg.use_pbiloss:
-            pbi_tail_item_set = set(tail_idx.tolist())
-            pbi_head_item_set = set(head_top.tolist())
-            poppos_unpop_idx, poppos_pop_idx = build_pbiloss_poppos_index(
-                user_to_items_train, pbi_tail_item_set, pbi_head_item_set)
-            poppos_T = build_poppos_tensors(poppos_unpop_idx, poppos_pop_idx,
-                                            model.encoder.num_users, device)
-    game_warmup_epochs = cfg.game_warmup_epochs
-    ent_target_frac = entropy_target_fraction(cfg, num_items)
-    log_N = float(np.log(num_items))
-
-    val_users = torch.tensor([u for (u, _) in val_pairs], device=device, dtype=torch.long)
-    _rows, _cols = [], []
-    for bi, u_idx in enumerate(val_users.tolist()):
-        rated = user_to_items_train_list.get(u_idx, [])
-        if rated:
-            _rows.extend([bi] * len(rated))
-            _cols.extend(rated)
-    val_mask_rows = torch.tensor(_rows, device=device, dtype=torch.long)
-    val_mask_cols = torch.tensor(_cols, device=device, dtype=torch.long)
-
-    tau_proxy_local = cfg.tau_proxy
-    history = []
-    val_neg_cache = build_eval_neg_cache(val_pairs, user_to_items_train, num_items, num_neg=100, seed=42)
-    val_users_t, val_gts_t, val_negs_t = build_eval_tensors(val_pairs, val_neg_cache)
-    val_users_t, val_gts_t, val_negs_t = to_device(val_users_t, val_gts_t, val_negs_t, device)
-
-    for epoch in range(1, cfg.epochs + 1):
-        model.train()
-        total_loss = 0.0
-        batch_count = 0
-
-        for batch_users, batch_pos, batch_neg in get_batch(
-            user_list, batch_size=cfg.batch_size, num_neg=100,
-            p_head=p_head, p_tail=p_tail, mix=cfg.head_tail_mix_ratio,
-        ):
-            optimizer.zero_grad(set_to_none=True)
-            with torch.cuda.amp.autocast(enabled=use_amp, dtype=torch.float16):
-                x_dict = model.get_embeddings()
-                z_u = x_dict["user"][batch_users]
-                z_pos = x_dict["item"][batch_pos]
-                z_neg = x_dict["item"][batch_neg]
-                loss = multi_negative_softmax_loss(z_u=z_u, z_pos=z_pos, z_neg=z_neg, tau=0.1)
-
-                if cfg.use_simgcl:
-                    base_emb = model.encoder.embedding.weight
-                    x1 = model.encoder.propagate_with_emb(add_noise(base_emb, eps=cfg.simgcl_eps))
-                    x2 = model.encoder.propagate_with_emb(add_noise(base_emb, eps=cfg.simgcl_eps))
-                    loss = loss + cfg.simgcl_lambda * simgcl_loss(
-                        x1["user"][batch_users], x2["user"][batch_users],
-                        x1["item"][batch_pos], x2["item"][batch_pos], tau_cl=cfg.simgcl_tau_cl,
-                    )
-
-                if cfg.use_lightgcn:
-                    emb = model.encoder.embedding.weight
-                    loss = loss + cfg.l2_reg * (
-                        emb[batch_users].pow(2).sum()
-                        + emb[batch_pos + model.encoder.num_users].pow(2).sum()
-                    )
-
-                if cfg.use_pbiloss:
-                    w = cfg.lam_tail if getattr(cfg, "alf_surrogate", "softmax") == "pbiloss" else cfg.pbiloss_weight
-                    if w > 0:
-                        pbi = pbiloss_poppos_loss_fast(batch_users, x_dict, poppos_T)
-                        if pbi is not None:
-                            loss = loss + w * pbi
-
-                if cfg.use_bias_penalty and epoch % fairness_every == 0:
-                    z_u_norm = F.normalize(z_u, dim=-1)
-                    sample_idx = torch.randint(0, num_items, (5000,), device=device)
-                    z_items_sample = F.normalize(x_dict["item"][sample_idx], dim=-1)
-                    scores_sampled = z_u_norm @ z_items_sample.t()
-                    p = torch.softmax(scores_sampled / cfg.tau_proxy, dim=1)
-                    sample_tail_mask = tail_mask_bool[sample_idx].float()
-                    soft_tail_exp = (p * sample_tail_mask.unsqueeze(0)).sum(dim=1).mean()
-
-                    tail_violation = F.relu(cfg.tail_target - soft_tail_exp)
-                    if cfg.use_game_theory:
-                        loss = loss + cfg.lam_tail * tail_violation
-                    else:
-                        loss = loss - cfg.lam_tail * soft_tail_exp
-
-                    if cfg.lam_head > 0:
-                        sample_head_mask = head_mask_bool[sample_idx].float()
-                        head_mass = (p * sample_head_mask.unsqueeze(0)).sum(dim=1)
-                        loss = loss + cfg.lam_head * F.relu(head_mass.mean() - cfg.head_target)
-
-                    if cfg.lam_plat > 0:
-                        if PATCHES["entropy_agg"]:
-                            ent_primal = soft_exposure_entropy(p, normalize=True)
-                            ent_shortfall = F.relu(ent_target_frac - ent_primal)
-                        else:
-                            ent_primal = per_user_entropy(p, normalize=False)
-                            ent_shortfall = F.relu(cfg.entropy_target - ent_primal)
-                        loss = loss + cfg.lam_plat * ent_shortfall
-
-            scaler.scale(loss).backward()
-            scaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
-            scaler.step(optimizer)
-            scaler.update()
-            total_loss += loss.item()
-            batch_count += 1
-
-        if epoch % eval_every == 0:
-            model.eval()
-            with torch.no_grad():
-                x_dict_val = model.get_embeddings()
-                val_res = evaluate_model_candidate_fast(
-                    val_users_t, val_gts_t, val_negs_t, x_dict_val,
-                    k=K, batch_size=4096, track_coverage=True,
-                )
-                val_ndcg = val_res["NDCG@K"]
-
-                exposure = item_exposure_vector(model, val_pairs, user_to_items_train, k=K)
-                total_expo = exposure.sum().clamp(min=1e-8)
-                head_share = (exposure * head_mask).sum() / total_expo
-                tail_share = (exposure * tail_mask).sum() / total_expo
-                entropy_expo = exposure_entropy(exposure)
-
-                z_items_norm = F.normalize(x_dict_val["item"], dim=-1)
-                val_batch_size = 512
-                p_bar_full = torch.zeros(num_items, device=device, dtype=torch.float32)
-                per_user_ent_sum = 0.0
-                soft_tail_sum = 0.0
-                n_u = 0
-
-                for i in range(0, len(val_users), val_batch_size):
-                    batch_u = val_users[i: i + val_batch_size]
-                    z_u_val_batch = F.normalize(x_dict_val["user"][batch_u], dim=-1)
-                    scores_val_b = z_u_val_batch @ z_items_norm.t()
-                    bsz = batch_u.size(0)
-                    sel = (val_mask_rows >= i) & (val_mask_rows < i + bsz)
-                    if sel.any():
-                        scores_val_b[val_mask_rows[sel] - i, val_mask_cols[sel]] = -1e9
-                    p_val_b = torch.softmax(scores_val_b / tau_proxy_local, dim=1).float()
-                    p_bar_full += p_val_b.sum(dim=0)
-                    per_user_ent_sum += float(-(p_val_b * torch.log(p_val_b.clamp(min=1e-12))).sum(dim=1).sum())
-                    soft_tail_sum += float((p_val_b * tail_mask).sum(dim=1).sum())
-                    n_u += bsz
-
-                p_bar_full = p_bar_full / p_bar_full.sum().clamp(min=1e-12)
-                ent_agg_full = float(-(p_bar_full * torch.log(p_bar_full.clamp(min=1e-12))).sum())
-                ent_agg_full_norm = ent_agg_full / log_N
-                ent_peruser_full = per_user_ent_sum / max(1, n_u)
-                soft_tail_val = soft_tail_sum / max(1, n_u)
-
-                if PATCHES["entropy_agg"]:
-                    v_plat = ent_target_frac - ent_agg_full_norm
-                else:
-                    v_plat = cfg.entropy_target - ent_peruser_full
-                v_head = head_share.item() - cfg.head_target
-                v_tail = cfg.tail_target - tail_share.item()
-
-                print(f"  ep{epoch:4d} NDCG={val_ndcg:.4f} Tail={tail_share:.4f} "
-                      f"EntAggNorm={ent_agg_full_norm:.4f} lam_t={cfg.lam_tail:.3f}")
-
-            history.append({
-                "epoch": int(epoch), "ndcg": float(val_ndcg),
-                "recall": float(val_res.get("Recall@K", float("nan"))),
-                "coverage": float(val_res.get("Coverage", float("nan"))),
-                "gini": float(exposure_gini(exposure)), "tail": float(tail_share),
-                "head": float(head_share), "ent_discrete": float(entropy_expo),
-                "ent_agg_full": float(ent_agg_full), "ent_agg_full_norm": float(ent_agg_full_norm),
-                "ent_peruser_full": float(ent_peruser_full), "log_N": log_N,
-                "soft_tail": float(soft_tail_val), "v_tail_hard": float(v_tail),
-                "v_plat": float(v_plat), "lam_tail": float(cfg.lam_tail),
-                "lam_plat": float(cfg.lam_plat), "train_loss": float(total_loss / max(1, batch_count)),
-                "tail_target": float(cfg.tail_target), "path": f"{save_path}.ep{epoch}",
-            })
-            os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
-            torch.save(model.state_dict(), history[-1]["path"])
-
-            if cfg.use_game_theory and epoch > game_warmup_epochs:
-                cfg.lam_tail = damped_dual_update(cfg.lam_tail, v_tail, cfg.eta_tail, cfg.lam_max_tail, cfg.dual_damping)
-                cfg.lam_head = damped_dual_update(cfg.lam_head, v_head, cfg.eta_head, cfg.lam_max_head, cfg.dual_damping)
-                cfg.lam_plat = damped_dual_update(cfg.lam_plat, v_plat, cfg.eta_plat, cfg.lam_max_plat, cfg.dual_damping)
-
-            if val_ndcg > best_ndcg + min_delta:
-                best_ndcg = val_ndcg
-                bad_epochs = 0
-            else:
-                bad_epochs += 1
-            if bad_epochs >= patience:
-                print("Early stopping.")
-                break
-
-    # ---- FIXED SELECTION ----
-    REPORTING_TOL_FRAC = 0.05
-    best_seen = max(h["ndcg"] for h in history)
-    report_band = [h for h in history if h["ndcg"] >= best_seen - REPORTING_TOL_FRAC * best_seen]
-
-    final_h = history[-1]
-    if not any(h["epoch"] == final_h["epoch"] for h in report_band):
-        report_band = report_band + [final_h]  # never discard the run's true endpoint
-
-    argmax_h = max(history, key=lambda h: h["ndcg"])
-    pick = max(report_band, key=lambda h: h["tail"])
-    if pick["tail"] - argmax_h["tail"] < 0.01:
-        pick = argmax_h
-    if SELECT_FINAL_STATE:  # ALF-S on ML-1M / Yelp2018: report the final training state
-        pick = final_h
-
-    shutil.copyfile(pick["path"], save_path)
-    for h in history:
-        if h["path"] != pick["path"] and os.path.exists(h["path"]):
-            os.remove(h["path"])
-
-    return {
-        "best_val_ndcg": pick["ndcg"], "selected_epoch": pick["epoch"], "selected_tail": pick["tail"],
-        "argmax_ndcg": argmax_h["ndcg"], "argmax_epoch": argmax_h["epoch"], "argmax_tail": argmax_h["tail"],
-        "ndcg_tol": REPORTING_TOL_FRAC, "history": history,
-    }
-
-
 
 # ============================================================
-# AUDIT: check every existing ml100k Pareto point for the same
-# discarding pattern, not just the two we spot-checked.
+# Audit: flag Pareto runs whose final epoch the selection rule
+# would have discarded.
 # ============================================================
 def audit_final_epoch_discarding(dataset, targets, seeds, gap_threshold=0.02):
     flagged = []
@@ -7334,8 +5233,7 @@ if _want("audit"):
 
 
 # ============================================================
-# CLEANUP + TARGETED RERUN: only the flagged points, using the
-# now-fixed train_model. Everything else in ml100k stays as-is.
+# Targeted rerun of flagged runs with the current train_model
 # ============================================================
 def rerun_flagged(dataset, flagged_pairs):
     if not flagged_pairs:
@@ -7361,7 +5259,7 @@ def rerun_flagged(dataset, flagged_pairs):
             if os.path.exists(p):
                 os.remove(p)
 
-    # 3. rerun with the fixed train_model
+    # 3. rerun with the current train_model
     load_dataset(dataset)
     num_items = train_graph["item"].num_nodes
     head_items, tail_items = build_head_tail_global(user_to_items_train, num_items)
@@ -7378,13 +5276,6 @@ def rerun_flagged(dataset, flagged_pairs):
                 csv.DictWriter(f, fieldnames=PARETO_FIELDS).writerow(out)
             print(f"[FIXED] {run_id} NDCG={out['ndcg_test']:.4f} Tail={out['tail_test']:.4f}")
 
-
-# rerun_flagged("ml100k", flagged)
-
-#
-# After this: run_pareto_sweep() again picks up ml1m and yelp fresh,
-# using this same fixed train_model automatically (Python resolves
-# the function by name at call time, so nothing else needs patching).
 
 if _want("alf_s"):
     run_pareto_sweep()
@@ -7451,33 +5342,13 @@ if _want("audit"):
     print(f"POP flagged:  {pop_flagged}")
 
 
-# import json
-
-# def inspect_late_epochs(dataset, target, seed, n_last=10):
-#     run_id = f"{dataset}_ALFsweep_t{target:.2f}_seed{seed}"
-#     path = f"patch_diff_out/{run_id}.json"
-#     with open(path) as f:
-#         full = json.load(f)
-#     hist = full["history"]
-#     sel_epoch = full["selected_epoch"]
-#     print(f"\n{run_id}  selected_epoch={sel_epoch}  "
-#           f"last logged epoch={hist[-1]['epoch']}  total epochs cap={1000}")
-#     print(f"{'epoch':<8}{'ndcg':<10}{'tail':<10}{'lam_tail':<10}")
-#     for h in hist[-n_last:]:
-#         print(f"{h['epoch']:<8}{h['ndcg']:<10.4f}{h['tail']:<10.4f}{h['lam_tail']:<10.4f}")
-
-# for target in [0.15, 0.20, 0.35, 0.50, 0.65]:
-#     for seed in [42, 43, 44]:
-#         inspect_late_epochs("ml100k", target, seed, n_last=6)
-
-
 import copy, os, json, time
 
 def verify_base_settings(dataset, seeds, new_patience=20, new_epochs=1000, K=10):
-    """Rerun a small sample of BASE at the extended settings and
-    compare directly to the existing (old-settings) results already
-    in phase4_grid.csv. If nothing moves, the asymmetric budget is
-    justified with evidence, not just mechanism-based argument."""
+    """
+    Rerun a small sample of BASE with the extended epoch budget and compare
+    with the results in phase4_grid.csv.
+    """
     load_dataset(dataset)
     num_items = train_graph["item"].num_nodes
     head_items, tail_items = build_head_tail_global(user_to_items_train, num_items)
@@ -7556,38 +5427,13 @@ def verify_pop_settings(dataset, lam_values, seeds, new_patience=20, new_epochs=
 
 # Only ml1m/yelp -- ml100k's epoch cap doesn't change (already 1000),
 # so there's nothing new to verify there for BASE/POP.
-# print("=" * 70)
-# print("BASE verification -- ml100k")
-# print("=" * 70)
-# verify_base_settings("ml100k", seeds=[42, 43])
-
-# print("\n" + "=" * 70)
-# print("POP verification -- ml100k, highest sustained-pressure lambda")
-# print("=" * 70)
-# verify_pop_settings("ml100k", lam_values=[0.25, 0.30, 0.40, 0.50, 0.75], seeds=[42, 43])
 
 
 # ============================================================
-# CONSTRAINT ABLATION -- A1 (tail only), A3 (entropy only),
-# A6 (both, the deployed config), all three datasets.
-#
-# Ablation targets match the ORIGINAL paper's design, not the
-# headline points -- set per dataset so BOTH constraints actually
-# bind (per the paper: "Targets are set per dataset so both
-# constraints bind: tau_tail = 0.15 on ML-100K and Yelp2018, 0.10
-# on ML-1M"). Note this differs from ML-100K's headline (0.10).
-#
-# entropy_target set explicitly per dataset (6.3/7.5/10.4, matching
-# the paper's Table A2) rather than left at the Config() default --
-# same gap flagged earlier for this shared harness; doesn't rely on
-# whatever your separate per-dataset scripts do differently.
-#
-# Uses patience=20, epochs=1000 uniformly -- confirmed necessary for
-# any ALF-family run (adaptive dual), verified unnecessary for BASE/
-# POP but these ablation conditions all use the dual, so they get it.
-#
-# Requires the patched _run_arm (tail_on + entropy_target support)
-# pasted from fix_yelp_tau_proxy.py before this.
+# Constraint ablation: A1 (tail only), A2 (entropy only), A3 (both).
+# Targets are set per dataset so that both constraints bind
+# (tau_tail = 0.15 on ML-100K and Yelp2018, 0.10 on ML-1M);
+# entropy targets 6.3 / 7.5 / 10.4.
 # ============================================================
 import os, json, time, csv
 import pandas as pd
@@ -7721,26 +5567,13 @@ def summarize_ablation():
 if _want("ablation"):
     run_ablation()
 
-# then: run_pareto_sweep()  -- reuses patience=20/epochs=1000/tau_proxy
-# already threaded through _run_arm calls; only the selection logic
-# inside train_model changed.
 
-# ---- ML-100K: free check before assuming "done" still holds ----
-# ml100k_affected = check_pick_vs_final("ml100k", TARGETS_BY_DATASET["ml100k"], SEEDS)
+# ---- ML-100K: checkpoint-selection check ----
 
 # ============================================================
-# SimGCL -- BASE + contrastive InfoNCE loss, no fairness mechanism.
-# Single operating point per dataset (no target sweep -- SimGCL has
-# no tunable fairness knob, that's the whole point of comparing it).
-#
-# lambda_cl matches the original paper: 0.05 on both MovieLens
-# datasets, 0.10 on Yelp (stronger contrastive regularization on the
-# sparser catalog, per the paper's stated practice).
-#
-# patience=20/epochs=1000 applied for consistency, though SimGCL has
-# no adaptive dual (fixed contrastive weight, same category as POP
-# mechanistically) so it likely doesn't need it -- cheap enough
-# (15 runs total) not to bother re-verifying separately.
+# SimGCL: BASE + contrastive InfoNCE loss, no fairness mechanism.
+# One operating point per dataset; lambda_cl = 0.05 on MovieLens,
+# 0.10 on Yelp2018.
 # ============================================================
 import os, json, time, csv
 import pandas as pd
@@ -7866,22 +5699,10 @@ if _want("simgcl"):
     run_simgcl()
 
 # ============================================================
-# GraphSAGE backbone (Appendix B) -- BASE vs ALF at headline
-# targets only (0.10 ml100k/ml1m, 0.15 yelp), no target sweep.
-# Matches the original paper's Appendix B scope.
-#
-# use_lightgcn=False switches GraphGameRec to HeteroSAGEEncoder;
-# everything else (scoring, exposure metrics, checkpoint selection)
-# is backbone-agnostic. head/tail sets are computed from training
-# popularity, also backbone-independent.
-#
-# IMPORTANT: tau_proxy and entropy_target below are REUSED from the
-# LightGCN calibration -- not re-derived for GraphSAGE's different
-# embedding scale. Run the single-seed sanity check first and look
-# at EntAggNorm/soft_tail in the printed log before committing the
-# full grid -- if either looks saturated/degenerate in a new way,
-# GraphSAGE needs its own calibration sweep (same procedure as
-# Yelp's tau_proxy fix earlier), not a blind reuse.
+# GraphSAGE backbone: BASE and ALF-S at the headline target
+# (0.10 ML-100K / ML-1M, 0.15 Yelp2018). use_lightgcn=False switches
+# GraphGameRec to HeteroSAGEEncoder; scoring, exposure metrics and
+# checkpoint selection are backbone-agnostic.
 # ============================================================
 import os, json, time, csv
 import pandas as pd
@@ -8020,66 +5841,20 @@ def summarize_graphsage():
     print(agg.to_string(index=False, float_format=lambda x: f"{x:.4f}"))
     return df, agg
 
-# sanity_check_gs("ml100k")   # run this first, per dataset, before run_graphsage()
 if _want("graphsage"):
     run_graphsage()
 
-# run_scoring_ablation(seeds=[42, 43, 44, 45, 46])
-
-
 
 # ============================================================
-# PBiLoss baseline -- drop-in for ml1m-lgcn.py's pipeline
+# PBiLoss baseline (Naeimi & Chehreghani, Applied Soft Computing,
+# 2026; official code: github.com/MhmdNmi/PBiLoss).
 #
-# Source: Naeimi & Chehreghani, "PBiLoss: Popularity-aware
-# regularization to improve fairness in graph-based recommender
-# systems." arXiv:2507.19067 (Jul 2025); Applied Soft Computing,
-# vol. 200 (2026), art. 115449, doi:10.1016/j.asoc.2026.115449.
-# Official code: github.com/MhmdNmi/PBiLoss
-#
-# What I could verify directly from the paper (arXiv HTML render,
-# quoted verbatim via fetch -- the render kept truncating so I
-# pulled it in several targeted passes):
-#   Eq.2   L_BPR = sum_{(u,i,j) in T} -ln sigma(y~_ui - y~_uj) + beta||Theta||^2
-#   Eq.14  L_total = L_BPR + w * L_PBi
-#   Algo1  L_PBi accumulates as  -ln sigma(y~_ui - y~_uj)  over triples
-#          (u,i,j) in T_PBi  (same functional form as BPR, different
-#          triplet set)
-#   PopPos: T_PBi-PopPos = {(u,i,j) | u in U, i in I_{u,unpop}^+, j in I_{u,pop}^+}
-#   PopNeg: T_PBi-PopNeg = {(u,i,j) | u in U, i in I_{u,unpop}^+, j in I_pop \ I_{u,pop}^+}
-#   "popular" (I_pop) defined two ways: (a) fixed threshold on train
-#   degree, alpha  (b) threshold-free, via sampling probabilities
-#   P_pop(i,I) = deg(i) / sum_j deg(j),  P_unpop(i,I) = (1/deg(i)) / sum_j (1/deg(j))
-#   Paper's own ablation: PopNeg beats PopPos in general, and
-#   PopNeg-FT (fixed threshold) is called out as the best overall
-#   balance in several of their settings.
-#
-# What I could NOT pull out of the render (kept getting cut off
-# before Section 5.1.4 / the full Algorithm 1 batch-construction
-# loop), so I had to adapt rather than transcribe:
-#   - The exact per-batch sampling procedure for building T_PBi
-#     (how many triples per step, whether i is drawn per-user or
-#     per-interaction, etc.)
-#   - Per-dataset numeric values of w and the popularity threshold.
-#     Their published CLI example (`--PBiLoss_weight=0.005
-#     --pop_threshold=30`) is for Epinions on their own BPR-loss
-#     codebase -- NOT something you can paste into this pipeline
-#     unchanged. Two reasons: (1) pop_threshold=30 is a raw
-#     interaction-count cutoff, calibrated to Epinions' degree
-#     distribution -- meaningless on ml100k's much sparser graph.
-#     (2) w=0.005 was tuned against a base loss that's the *same*
-#     pairwise BPR form as L_PBi itself (so w=0.005 is already a
-#     "same-units" relative weight). This codebase's base loss
-#     (multi_negative_softmax_loss) is a 101-way cross-entropy,
-#     O(4.6) at init decaying to O(1-2), not O(0.69) like pairwise
-#     BPR -- so w needs its own calibration here, not a borrowed
-#     number. See PBILOSS_WEIGHT_GRID below.
-#
-# Given both gaps, this is a faithful adaptation of the loss
-# *definition*, wired into your existing get_batch()/train_model()
-# machinery rather than a byte-for-byte port of their training
-# loop. Flagging this plainly rather than presenting invented
-# numbers as verified.
+# L_PBi = sum -ln sigma(y_ui - y_uj) over triples (u, i, j) with
+#   PopPos: i an unpopular and j a popular positive of u
+#   PopNeg: i an unpopular positive, j a popular non-positive
+# and L_total = L_base + w * L_PBi. Our base loss is a sampled
+# softmax with cosine scores rather than BPR, so the published
+# weight (0.005) does not transfer; w is swept instead.
 # ============================================================
 
 import random
@@ -8088,25 +5863,7 @@ import torch.nn.functional as F
 
 
 # ------------------------------------------------------------
-# 1. Config additions -- add these fields to `class Config:`
-#    alongside the existing `# SimGCL hyperparameters` block.
-# ------------------------------------------------------------
-#     # PBiLoss hyperparameters (Naeimi & Chehreghani, ASOC 2026)
-#     use_pbiloss = False
-#     pbiloss_variant = "popneg"     # "popneg" (paper's best) or "poppos"
-#     pbiloss_weight = 0.05          # w in L_total = L_BPR + w * L_PBi
-#                                     # -- NOT the paper's 0.005, see header note.
-#                                     # Calibrate with run_pbiloss_weight_sweep().
-#     pbiloss_pop_frac = 0.10        # fixed-threshold popularity cutoff,
-#                                     # expressed as a top-quantile-by-train-
-#                                     # degree fraction -- same convention as
-#                                     # head_frac, so "popular" means the same
-#                                     # thing here as it does everywhere else
-#                                     # in your pipeline. Defaults to head_frac.
-
-
-# ------------------------------------------------------------
-# 2. Loss functions
+# PBiLoss loss functions
 # ------------------------------------------------------------
 
 def _pbiloss_sample_popneg_j(batch_users, pop_pool_idx, user_to_items_train, device,
@@ -8141,15 +5898,14 @@ def _pbiloss_sample_popneg_j(batch_users, pop_pool_idx, user_to_items_train, dev
 def pbiloss_popneg_loss(batch_users, batch_pos, x_dict, tail_mask_bool, head_mask_bool,
                          user_to_items_train):
     """
-    PopNeg-FT term (the paper's best-performing variant):
+    PopNeg term:
         T_PBi-PopNeg = {(u,i,j) | u in U, i in I_{u,unpop}^+, j in I_pop \\ I_{u,pop}^+}
         L_PBi = mean_{(u,i,j) in T} -log sigma(score(u,i) - score(u,j))
  
     "unpopular" = this run's own tail set (tail_mask_bool, bottom
     tail_frac=0.20) and "popular" = this run's own head set
-    (head_mask_bool, top head_frac=0.10) -- see the header UPDATE note
-    for why this replaced a separate PBiLoss-only threshold. Items in
-    the middle 70% are neither, and never appear as i or j here.
+    (head_mask_bool, top head_frac=0.10). Items in the middle 70% are
+    neither, and never appear as i or j here.
  
     i is drawn from THIS batch's own (user, positive-item) pairs
     (batch_users/batch_pos, as already sampled by get_batch()),
@@ -8184,35 +5940,16 @@ def pbiloss_popneg_loss(batch_users, batch_pos, x_dict, tail_mask_bool, head_mas
  
 def build_pbiloss_poppos_index(user_to_items_train, tail_item_set, head_item_set):
     """
-    PERF FIX (this is why PopPos was "painfully slow"): the first cut of
-    pbiloss_poppos_loss re-derived each user's popular/unpopular positive
-    split on every single batch, by indexing a GPU tensor once per item,
-    per user, in a Python loop. Each of those is a separate CUDA
-    kernel-launch + device-to-host sync. With batch_size~2048 users times
-    however many positives each has, that's tens of thousands of
-    single-element GPU reads *per training step*, which is exactly the
-    kind of thing that quietly turns "a few minutes" into "forever" --
-    nothing about the loss math itself is expensive.
- 
-    Fix: popular/unpopular status doesn't change during training (the
-    threshold and user_to_items_train are both fixed for the whole run),
-    so split it ONCE, in plain Python/CPU, before the epoch loop even
-    starts -- same idea as val_neg_cache already being built once before
-    training rather than every eval step. tail_item_set/head_item_set
-    must be plain Python sets of item ids (NOT GPU tensors) so every
-    membership check below is a CPU set lookup, not a device round-trip.
- 
-    "unpopular" = tail_item_set (this run's tail_mask_bool, bottom
-    tail_frac=0.20), "popular" = head_item_set (head_mask_bool, top
-    head_frac=0.10) -- see the header UPDATE note for why these replaced
-    a separate PBiLoss-only threshold. Items in the middle 70% land in
-    neither list and never appear as i or j.
- 
-    Returns two dicts, {user: [tail positive items]} and
-    {user: [head positive items]}, containing only users who have at
-    least one item on each side -- everyone else can never contribute a
-    PopPos triplet, so they're filtered out here rather than re-checked
-    every batch.
+    Split each user's training positives into tail (unpopular) and head
+    (popular) items once, before training; popularity status is fixed for
+    the whole run, so all membership checks are CPU set lookups.
+
+    "unpopular" = tail set (bottom 20% of eligible items), "popular" = head
+    set (top 10%). Items in neither set never appear as i or j.
+
+    Returns {user: [tail positives]} and {user: [head positives]} for users
+    with at least one item on each side; other users cannot form a PopPos
+    triple.
     """
     unpop_idx, pop_idx = {}, {}
     for u, items in user_to_items_train.items():
@@ -8271,68 +6008,9 @@ def pbiloss_loss(batch_users, batch_pos, x_dict, tail_mask_bool, head_mask_bool,
     else:
         raise ValueError(f"unknown pbiloss_variant {variant!r}")
 
-# ------------------------------------------------------------
-# 3. train_model() wiring
-#
-#    (a) In the pre-epoch-loop block that already computes
-#        head_mask_bool / tail_mask_bool (right after
-#        `with torch.no_grad(): pop = model.item_pop.detach() ...`),
-#        add:
-#
-#        pbi_pop_k = max(1, int(cfg.pbiloss_pop_frac * num_items))
-#        pbi_pop_idx = torch.topk(pop, pbi_pop_k).indices
-#        pbi_pop_mask_bool = torch.zeros(num_items, device=device, dtype=torch.bool)
-#        pbi_pop_mask_bool[pbi_pop_idx] = True
-#
-#    (b) Inside the batch loop, right after the existing
-#        `if cfg.use_simgcl: ...` block and BEFORE the
-#        `if cfg.use_lightgcn:  # L2 reg` block, add:
-#
-#        if cfg.use_pbiloss:
-#            pbi = pbiloss_loss(
-#                batch_users, batch_pos, x_dict, pbi_pop_mask_bool,
-#                user_to_items_train, variant=cfg.pbiloss_variant,
-#            )
-#            if pbi is not None:
-#                loss = loss + cfg.pbiloss_weight * pbi
-#
-#    That's the entire integration -- same shape as the existing
-#    use_simgcl block, unconditional every batch step (PBiLoss has
-#    no periodic-proxy gating like the ALF/POP bias_penalty block).
-# ------------------------------------------------------------
-
 
 # ------------------------------------------------------------
-# 4. _run_arm() wiring -- add two kwargs and one branch
-# ------------------------------------------------------------
-#
-# def _run_arm(arm_name, variant, seed, head_items, tail_items,
-#              tail_target=None, entropy_on=False, tail_on=True, K=10,
-#              tau_proxy=None, patience=None, epochs=None, entropy_target=None,
-#              simgcl_lambda=None, use_lightgcn=True,
-#              pbiloss_weight=None, pbiloss_variant=None):     # <-- add
-#     ...
-#     elif variant == "pbiloss":                               # <-- add
-#         cfg_run.use_bias_penalty = False
-#         cfg_run.use_game_theory = False
-#         cfg_run.use_pbiloss = True
-#         if pbiloss_weight is not None:
-#             cfg_run.pbiloss_weight = float(pbiloss_weight)
-#         if pbiloss_variant is not None:
-#             cfg_run.pbiloss_variant = pbiloss_variant
-#     else:
-#         ...  # existing ALF/POP branch, unchanged
-
-
-# ------------------------------------------------------------
-# 5. Optional: one-seed weight calibration before committing the
-#    full run. Paper's own w=0.005 is calibrated for a same-scale
-#    base loss (see header note) -- this pipeline's base loss is a
-#    101-way cross-entropy, larger and differently scaled, so blindly
-#    reusing 0.005 would almost certainly under-weight PBiLoss into a
-#    no-op. This sweeps a small grid at seed 42 only (~5 short runs)
-#    so you have a defensible number before spending the full 5-seed
-#    budget on ml100k.
+# Single-seed PBiLoss weight calibration (exploratory)
 # ------------------------------------------------------------
 
 PBILOSS_WEIGHT_GRID = [0.005, 0.01, 0.05, 0.1, 0.2]
@@ -8365,18 +6043,10 @@ def run_pbiloss_weight_sweep(variant="poppos", seed=42, K=10):
           .to_string(index=False, float_format=lambda x: f"{x:.4f}"))
     return df
 
-# run_pbiloss_weight_sweep()   # inspect NDCG/Tail before committing to a weight
-
 
 # ------------------------------------------------------------
-# 6. Full run -- ml100k only, 5 seeds, single operating point
-#    (PBiLoss has no adaptive fairness dual, same category as
-#    SimGCL -- one fixed weight, no target sweep). Mirrors
-#    run_simgcl()/_simgcl_* exactly: resumable CSV with
-#    already-done/backfill checks, one row per seed.
-#
-#    Set PBILOSS_WEIGHT below from whatever run_pbiloss_weight_sweep()
-#    (or your own judgment) settles on.
+# PBiLoss weight grid, five seeds (pbiloss.csv); resumable, one row
+# per run.
 # ------------------------------------------------------------
 import os, json, time, csv
 import pandas as pd
@@ -8391,7 +6061,7 @@ PBILOSS_FIELDS = ["dataset", "variant", "weight", "seed", "selected_epoch", "ndc
 
 
 def _pbiloss_run_id(dataset, weight, seed):
-    # keep the old name for w=0.1 so the existing 5 runs are reused
+    # w = 0.1 keeps its original run name (PBiLoss_poppos)
     if abs(weight - 0.1) < 1e-12:
         return f"{dataset}_PBiLoss_{PBILOSS_VARIANT}_seed{seed}"
     return f"{dataset}_PBiLoss_{PBILOSS_VARIANT}_w{weight:g}_seed{seed}"
@@ -8495,7 +6165,6 @@ if _want("pbiloss"):
     summarize_pbiloss()
 
 ALFPBI_TARGETS = [0.05, 0.10, 0.15, 0.20, 0.35, 0.50, 0.65]
-# ALFPBI_TARGETS = [0.35, 0.50, 0.65]
 
 SEEDS = [42, 43, 44, 45, 46]
 
@@ -8545,6 +6214,17 @@ def collect_alf_pbi(dataset="ml100k"):
     out = os.path.join(DIFF_DIR, "alf_pbi_eta_1_sweep.csv")
     df.to_csv(out, index=False)
     print(f"{len(df)} runs -> {out}")
+
+
+if _want("scoring"):
+    for _s in SEEDS:
+        if all(os.path.exists(os.path.join(DIFF_DIR, f"score_{_l}_base_seed{_s}.json"))
+               for _l in ("cosine", "inner")):
+            print(f"[SKIP] scoring seed {_s}")
+            continue
+        load_dataset(DATASETS[0])
+        run_scoring_ablation(seeds=(_s,))
+    PATCHES["inner_product"] = False
 
 if _want("alf_p"):
     collect_alf_pbi()

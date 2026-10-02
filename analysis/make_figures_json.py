@@ -50,11 +50,17 @@ DUAL_TARGETS = {
 # The headline ALF run per dataset (run_id template, seed substituted).
 HEADLINE = {
     "ml100k": "ml100k_ALF_seed{seed}",
-    "ml1m": "ml1m_ALFsweep_t0.10_seed{seed}",
-    "yelp": "yelp_ALFsweep_t0.15_seed{seed}",
+    "ml1m": "ml1m_ALFdual_t0.10_seed{seed}",
+    "yelp": "yelp_ALFdual_t0.15_seed{seed}",
 }
 
-SWEEP = "{ds}_ALFsweep_t{target:.2f}_seed{seed}"
+# ALF-S sweep run ids. On ML-1M and Yelp2018 every ALF-S run was tested at both
+# checkpoints (ALFdual); the paper reports the final training state there.
+SWEEP_BY_DS = {
+    "ml100k": "{ds}_ALFsweep_t{target:.2f}_seed{seed}",
+    "ml1m": "{ds}_ALFdual_t{target:.2f}_seed{seed}",
+    "yelp": "{ds}_ALFdual_t{target:.2f}_seed{seed}",
+}
 
 # Candidate key names inside each history entry. First match wins.
 HISTORY_KEYS = {
@@ -89,7 +95,10 @@ def load(ds, run_id):
     if not os.path.exists(path):
         return None
     with open(path) as f:
-        return json.load(f)
+        j = json.load(f)
+    if "_ALFdual_" in run_id:            # reported checkpoint = final training state
+        j["selected_epoch"] = j["history"][-1]["epoch"]
+    return j
 
 
 def series(hist, field):
@@ -122,7 +131,7 @@ def inspect():
 
 
 # ------------------------------------------------------------------
-# Figure 7: dual dynamics
+# Fig. S4: dual dynamics
 # ------------------------------------------------------------------
 
 def fig_dual(fig_dir, seed=42):
@@ -133,7 +142,7 @@ def fig_dual(fig_dir, seed=42):
         cmap = plt.cm.viridis(np.linspace(0.12, 0.85, len(targets)))
 
         for t, col in zip(targets, cmap):
-            run = SWEEP.format(ds=ds, target=t, seed=seed)
+            run = SWEEP_BY_DS[ds].format(ds=ds, target=t, seed=seed)
             j_ = load(ds, run)
             if j_ is None and abs(t - 0.10) < 1e-9:
                 j_ = load(ds, HEADLINE[ds].format(seed=seed))
@@ -163,7 +172,7 @@ def fig_dual(fig_dir, seed=42):
 
 
 # ------------------------------------------------------------------
-# Figure 8: training dynamics, BASE vs ALF
+# Fig. S2: training dynamics, BASE vs ALF-S
 # ------------------------------------------------------------------
 
 def fig_training(fig_dir, seed=42):
@@ -208,7 +217,7 @@ def fig_training(fig_dir, seed=42):
 
 
 # ------------------------------------------------------------------
-# Figure 9: proxy validity
+# Fig. S3: proxy validity
 # ------------------------------------------------------------------
 
 def fig_proxy(fig_dir):
@@ -254,67 +263,6 @@ def fig_proxy(fig_dir):
     fig.tight_layout()
     fig.savefig(os.path.join(fig_dir, "FigS3.pdf"))
     fig.savefig(os.path.join(fig_dir, "FigS3.png"))
-    plt.close(fig)
-
-
-# ------------------------------------------------------------------
-# Figure 10: checkpoint-selection sensitivity (appendix)
-# ------------------------------------------------------------------
-
-def collect_gaps(ds, prefix_filter):
-    out = []
-    for path in glob.glob(os.path.join(DATASET_DIRS[ds], "*.json")):
-        run = os.path.basename(path)[:-5]
-        if not prefix_filter(run):
-            continue
-        try:
-            with open(path) as f:
-                j = json.load(f)
-            h = j["history"]
-            sel = j["selected_epoch"]
-            sh = next(x for x in h if x["epoch"] == sel)
-            out.append((h[-1]["tail"] - sh["tail"],
-                        h[-1].get("ndcg", np.nan) - sh.get("ndcg", np.nan)))
-        except Exception:
-            continue
-    return np.array(out) if out else np.empty((0, 2))
-
-
-def fig_selection_gap(fig_dir):
-    fams = [
-        ("BASE", lambda r: "_BASE_" in r, C["base"]),
-        ("POP", lambda r: "_POP_lam" in r, C["pop"]),
-        ("ALF", lambda r: "_ALF" in r, C["alf"]),
-    ]
-    fig, axes = plt.subplots(1, 3, figsize=(10.5, 3.2), sharey=True)
-
-    for ax, ds in zip(axes, DATASETS):
-        data, labels, colors = [], [], []
-        for name, filt, col in fams:
-            g = collect_gaps(ds, filt)
-            if len(g):
-                data.append(g[:, 0])
-                labels.append(f"{name}\n(n={len(g)})")
-                colors.append(col)
-        if not data:
-            ax.set_visible(False)
-            continue
-        bp = ax.boxplot(data, tick_labels=labels, patch_artist=True, widths=0.55,
-                        medianprops=dict(color="black", lw=1.1),
-                        flierprops=dict(marker=".", ms=3, alpha=0.6))
-        for patch, col in zip(bp["boxes"], colors):
-            patch.set_facecolor(col)
-            patch.set_alpha(0.35)
-        ax.axhline(0, color="0.4", lw=0.8, ls="--")
-        for thr in (0.02, -0.02):
-            ax.axhline(thr, color="0.75", lw=0.7, ls=":")
-        ax.set_title(PRETTY[ds])
-        if ds == DATASETS[0]:
-            ax.set_ylabel("tail(terminal) $-$ tail(selected)")
-
-    fig.tight_layout()
-    fig.savefig(os.path.join(fig_dir, "fig10_selection_gap.pdf"))
-    fig.savefig(os.path.join(fig_dir, "fig10_selection_gap.png"))
     plt.close(fig)
 
 

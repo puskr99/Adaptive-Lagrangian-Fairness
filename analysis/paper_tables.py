@@ -6,10 +6,11 @@ Recompute the paper's quantitative tables from the released results.
     Table 4  NDCG@10 at matched tail exposure
     Table 5  target-control error (|tau - mean attained TailExp|, sd over seeds)
     Sect. 4.5  checkpoint-rule audit (validation-rule epoch vs final state)
+    ESM        ALF-S checkpoint sensitivity on ML-1M / Yelp2018
 
 Usage (from the repository root):
     python analysis/paper_tables.py                 # everything
-    python analysis/paper_tables.py --only hv       # hv | matched | target | audit
+    python analysis/paper_tables.py --only hv       # hv | matched | target | audit | sensitivity
 """
 import argparse
 import glob
@@ -165,7 +166,7 @@ def rule_pick(h, tol=0.05, gain=0.01):
 
 
 FAMILIES = {
-    "ALF-S": r"_ALF(?:sweep_t[\d.]+)?_seed\d+\.json$",
+    "ALF-S": r"_ALF(?:sweep_t[\d.]+|dual_t[\d.]+)?_seed\d+\.json$",
     "ALF-P": r"_ALFPBi_eta1_t[\d.]+_seed\d+\.json$",
     "POP": r"_POP_lam[\d.]+_seed\d+\.json$",
     "PBiLoss": r"_PBiLoss_poppos(?:_w[\d.]+)?_seed\d+\.json$",
@@ -188,7 +189,9 @@ def table_audit():
                 continue
             diff = [abs(rule_pick(r["history"])["tail"] - r["history"][-1]["tail"]) for r in runs]
             moved = sum(rule_pick(r["history"])["epoch"] != r["history"][-1]["epoch"] for r in runs)
-            final_rep = all(r["selected_epoch"] == r["history"][-1]["epoch"] for r in runs)
+            # ALFdual runs (ALF-S on ML-1M / Yelp2018) report the final state in the paper;
+            # their <run>.json holds the rule checkpoint, <run>.final.json the final state
+            final_rep = fam == "ALF-S" and ds in ("ml1m", "yelp")
             pool.extend(diff if (fam == "ALF-S" and final_rep) else [])
             print(f"{PRETTY[ds]:<9} {fam:<8} {len(runs):>5} {moved:>11} "
                   f"{np.mean(diff):>11.3f} {np.max(diff):>10.3f}  "
@@ -196,12 +199,34 @@ def table_audit():
     print(f"ALF-S on ML-1M + Yelp2018 pooled: mean |dTail| {np.mean(pool):.3f}, max {np.max(pool):.3f}")
 
 
+# ----------------------------------------------------------------------------
+# ALF-S checkpoint sensitivity (Online Resource 1): final state vs rule checkpoint
+# ----------------------------------------------------------------------------
+def table_sensitivity():
+    print("\n=== ALF-S on ML-1M / Yelp2018: final state (paper) vs validation-rule checkpoint ===")
+    for ds in ("ml1m", "yelp"):
+        F = load_frontiers(ds)
+        pop, alfp, r = F["POP"], F["ALF-P"], HV_REF[ds]
+        for which, f in [("final", "pareto_sweep.csv"), ("rule", "pareto_sweep_rule.csv")]:
+            df = csv(ds, f)
+            S = curves(df, "tail_target")
+            o, o2 = compare(S, pop, r), compare(alfp, S, r)
+            g = df.groupby("tail_target").tail_test.mean()
+            err = (g - g.index.values).abs()
+            mid = err[(err.index >= 0.15) & (err.index <= 0.65)]
+            print(f"{PRETTY[ds]:<9} {which:<5}  HV vs POP {100*(o['A']/o['B']-1):+5.1f}% "
+                  f"diff [{o['D_ci'][0]*1e3:+.3f}, {o['D_ci'][1]*1e3:+.3f}]  "
+                  f"ALF-P vs ALF-S {100*(o2['A']/o2['B']-1):+5.1f}%  "
+                  f"|tau - TailExp| for tau 0.15-0.65: {mid.min():.3f}-{mid.max():.3f}")
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--only", choices=["hv", "matched", "target", "audit"])
+    ap.add_argument("--only", choices=["hv", "matched", "target", "audit", "sensitivity"])
     a = ap.parse_args()
     for k, f in [("hv", table_hv), ("matched", table_matched),
-                 ("target", table_target), ("audit", table_audit)]:
+                 ("target", table_target), ("audit", table_audit),
+                 ("sensitivity", table_sensitivity)]:
         if a.only in (None, k):
             f()
 

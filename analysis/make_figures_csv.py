@@ -44,7 +44,6 @@ PRETTY = {
     "yelp": "Yelp2018",
 }
 
-# yelp graphsage file is misnamed in the current dump; handle both
 GRAPHSAGE_FILES = {
     "ml100k": ["graphsage.csv"],
     "ml1m": ["graphsage.csv"],
@@ -139,19 +138,19 @@ def load_all():
     for ds in DATASETS:
         d = {
             "pareto":
-                _read(ds, f"pareto_sweep.csv"),
+                _read(ds, "pareto_sweep.csv"),
 
             "pop":
-                _read(ds, f"pop_grid.csv"),
+                _read(ds, "pop_grid.csv"),
 
             "xquad":
-                _read(ds, f"xquad_results.csv"),
+                _read(ds, "xquad_results.csv"),
 
             "simgcl":
-                _read(ds, f"simgcl.csv"),
+                _read(ds, "simgcl.csv"),
 
             "ablation":
-                _read(ds, f"ablation.csv"),
+                _read(ds, "ablation.csv"),
 
             "graphsage":
                 load_graphsage(ds),
@@ -198,7 +197,7 @@ def base_point(d):
 
 
 # ------------------------------------------------------------------
-# Figure 1: Pareto frontier
+# Fig. 2: accuracy--exposure frontiers
 # ------------------------------------------------------------------
 
 def _curve(ax, df, key, color, marker, label, ls="-", z=5, ms=None, err=True):
@@ -287,7 +286,7 @@ def fig_pareto(data, fig_dir):
 
 
 # ------------------------------------------------------------------
-# Figure 2: constraint satisfaction
+# Fig. 4: constraint satisfaction
 # ------------------------------------------------------------------
 
 def fig_target_tracking(data, fig_dir):
@@ -325,166 +324,7 @@ def fig_target_tracking(data, fig_dir):
 
 
 # ------------------------------------------------------------------
-# Figure 3: ablation
-# ------------------------------------------------------------------
-
-def fig_ablation(data, fig_dir):
-
-    conds = [
-        "A1_tail_only",
-        "A2_entropy_only",
-        "A3_combined",
-    ]
-
-    labels = [
-        "A1: tail only",
-        "A2: entropy only",
-        "A3: combined",
-    ]
-
-    fig, axes = plt.subplots(
-        2,
-        3,
-        figsize=(10.5, 5.0),
-        sharex=True,
-    )
-
-    for j, ds in enumerate(DATASETS):
-
-        d = data[ds]
-
-        if d["ablation"] is None:
-            continue
-
-        ab = d["ablation"]
-        b = base_point(d)
-
-        for i, metric in enumerate(
-            ["tail_test", "ndcg_test"]
-        ):
-
-            ax = axes[i][j]
-
-            means = []
-            errs = []
-
-            for c in conds:
-
-                s = ab[
-                    ab.condition == c
-                ][metric]
-
-                means.append(s.mean())
-
-                errs.append(
-                    s.std(ddof=1) /
-                    np.sqrt(max(len(s), 1))
-                )
-
-            xs = np.arange(len(conds))
-
-            ax.bar(
-                xs,
-                means,
-                yerr=errs,
-                capsize=3,
-                width=0.62,
-                color=[
-                    C["alf"],
-                    C["xquad_b"],
-                    C["pop"],
-                ],
-                edgecolor="black",
-                linewidth=0.5,
-            )
-
-            if b:
-
-                ref = (
-                    b["tail"]
-                    if metric == "tail_test"
-                    else b["ndcg"]
-                )
-
-                ax.axhline(
-                    ref,
-                    color="black",
-                    ls=":",
-                    lw=1.0,
-                )
-
-                ax.text(
-                    len(conds) - 0.45,
-                    ref,
-                    " BASE",
-                    va="bottom",
-                    ha="right",
-                    fontsize=7,
-                )
-
-            if abs(means[0] - means[2]) < 1e-9:
-
-                ax.annotate(
-                    "",
-                    xy=(2, means[2]),
-                    xytext=(0, means[0]),
-                    arrowprops=dict(
-                        arrowstyle="<->",
-                        lw=0.7,
-                        color="0.35",
-                    ),
-                )
-
-                top = max(means) * 1.22
-                ax.set_ylim(top=max(ax.get_ylim()[1], top))
-                ax.text(
-                    1,
-                    max(means) * 1.12,
-                    "A1 = A3 (identical)",
-                    ha="center",
-                    fontsize=7,
-                    color="0.35",
-                )
-
-            ax.set_xticks(xs)
-
-            ax.set_xticklabels(
-                labels,
-                rotation=20,
-                ha="right",
-            )
-
-            if j == 0:
-                ax.set_ylabel(
-                    "Tail exposure@10"
-                    if metric == "tail_test"
-                    else "NDCG@10"
-                )
-
-            if i == 0:
-                ax.set_title(PRETTY[ds])
-
-    fig.tight_layout()
-
-    fig.savefig(
-        os.path.join(
-            fig_dir,
-            "fig3_ablation.pdf"
-        )
-    )
-
-    fig.savefig(
-        os.path.join(
-            fig_dir,
-            "fig3_ablation.png"
-        )
-    )
-
-    plt.close(fig)
-
-
-# ------------------------------------------------------------------
-# Figure 4: secondary metrics
+# Fig. 3: coverage and exposure Gini
 # ------------------------------------------------------------------
 
 def fig_secondary(data, fig_dir):
@@ -625,7 +465,7 @@ def fig_secondary(data, fig_dir):
 
 
 # ------------------------------------------------------------------
-# Figure 5: backbone transfer
+# Fig. S1: GraphSAGE transfer
 # ------------------------------------------------------------------
 
 def fig_backbone(data, fig_dir):
@@ -722,7 +562,7 @@ def fig_backbone(data, fig_dir):
 
 
 # ------------------------------------------------------------------
-# Figure 6: calibration transfer
+# Fig. 1: portability of the control parameter
 # ------------------------------------------------------------------
 
 def fig_calibration(data, fig_dir):

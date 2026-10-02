@@ -21,6 +21,8 @@ reported checkpoint and its full validation history.
 | `ablation.csv` | Controller ablation A1 (tail only), A2 (entropy only), A3 (both) | at the ablation target |
 | `graphsage.csv` | GraphSAGE backbone: BASE and ALF-S | at the headline target |
 | `phase4_grid.csv` | BASE (and ALF-S at τ = 0.10 on ML-100K) from the default-config grid | — |
+| `pareto_sweep_rule.csv` | ALF-S at the validation-rule checkpoint (ML-1M, Yelp2018 only) | as `pareto_sweep.csv` |
+| `alf_s_dual.csv` | ALF-S final state and rule checkpoint side by side (ML-1M, Yelp2018 only) | as `pareto_sweep.csv` |
 
 Test columns are `ndcg_test`, `recall_test`, `coverage_test`, `tail_test`
 (TailExp@10) and `gini_test`, all at K = 10. `selected_epoch` is the reported
@@ -33,7 +35,8 @@ File names follow `<dataset>_<arm>_seed<seed>.json`:
 | Arm | Meaning |
 |---|---|
 | `BASE` | LightGCN, no fairness term |
-| `ALFsweep_t<τ>` | ALF-S at target τ (on ML-100K, τ = 0.10 is `ALF`) |
+| `ALFsweep_t<τ>` | ALF-S at target τ, ML-100K (τ = 0.10 is `ALF`) |
+| `ALFdual_t<τ>` | ALF-S at target τ, ML-1M and Yelp2018: `.json` is the rule checkpoint, `.final.json` the final training state (reported in the paper) |
 | `ALFPBi_eta1_t<τ>` | ALF-P at target τ |
 | `POP_lam<λ>` | POP at weight λ |
 | `PBiLoss_poppos_w<w>` | PBiLoss at weight w (`PBiLoss_poppos` with no suffix means w = 0.1) |
@@ -43,8 +46,9 @@ File names follow `<dataset>_<arm>_seed<seed>.json`:
 | `score_cosine_base`, `score_inner_base` | scoring diagnostic (Table 1), cosine vs inner-product scoring |
 
 `xquad/xquad_<dataset>_{binary,smooth}_lam<λ>_seed<seed>.json` hold the
-xQuAD reranking results. `*_inner_reeval.json` are re-evaluations of the
-inner-product BASE checkpoints. `yelp_sanity_check.json` is a single-seed
+xQuAD reranking results. `yelp_inner_reeval.json` re-evaluates the Yelp2018
+inner-product BASE checkpoints (Table 1, Yelp2018 inner-product row);
+`score_{cosine,inner}_base.json` on Yelp2018 are the matching aggregates. `yelp_sanity_check.json` is a single-seed
 proxy check (Online Resource 1, Sect. S2).
 
 ### Top-level keys: test metrics of the reported checkpoint
@@ -63,13 +67,20 @@ entropy), and `train_loss`.
 
 ## Checkpoint protocol
 
-BASE, POP, PBiLoss, ALF-P, SimGCL, GraphSAGE, the ablation arms, and ML-100K
-ALF-S report the validation-rule checkpoint. The rule takes the epochs whose
+Every run reports the validation-rule checkpoint except the ALF-S sweep on
+ML-1M and Yelp2018 (see below). The rule takes the epochs whose
 validation NDCG is at least 95% of the best, plus the final epoch. Among
 these it picks the one with the highest validation TailExp, but only if that
 TailExp beats the best-NDCG epoch's by at least 0.01; otherwise it keeps the
 best-NDCG epoch.
 
-ALF-S on ML-1M and Yelp2018 reports the final training state instead (paper
-Sect. 4.5). `python analysis/paper_tables.py --only audit` recomputes both
-choices from the stored histories.
+On ML-1M and Yelp2018, the ALF-S sweep reports the final training state
+instead (paper Sect. 4.5). Each of those runs was trained once and tested at
+both checkpoints, so both are released (`ALFdual_*.final.json` /
+`ALFdual_*.json`). `python analysis/paper_tables.py --only audit` recomputes
+the checkpoint choices from the stored histories, and `--only sensitivity`
+compares the two checkpoints (Online Resource 1, Table S14).
+
+On ML-1M and Yelp2018, BASE and POP were trained with a 500-epoch cap; all
+other runs use up to 1000 epochs. GraphSAGE runs are not bit-reproducible on
+GPU (non-deterministic scatter operations).
